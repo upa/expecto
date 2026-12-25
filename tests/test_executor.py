@@ -596,7 +596,7 @@ class TestExecution:
         harness.start("test")
         await harness.wait_done()
 
-        assert b"\x1b7\x1b[90m[|]\x1b[0m" in harness.output()
+        assert "\x1b7\x1b[90m⠋\x1b[0m".encode() in harness.output()
 
     async def test_multiline_explanation_uses_crlf(self, make_harness: MakeHarness) -> None:
         """Newlines in the final explanation are written as CRLF (raw mode has no ONLCR)."""
@@ -879,15 +879,15 @@ class TestSpinner:
         self, make_harness: MakeHarness,
     ) -> None:
         """Each frame is redrawn at the saved cursor position."""
-        fake_llm = SlowLLM([_final_result("done")], [[]], delay=0.5)
+        fake_llm = SlowLLM([_final_result("done")], [[]], delay=1.2)
         harness = await make_harness(fake_llm)
         harness.start("test")
         await harness.wait_done()
 
         out = harness.output()
-        assert b"\x1b7\x1b[90m[|]\x1b[0m" in out
-        for char in (b"/", b"-", b"\\", b"|"):
-            assert b"\x1b8\x1b[90m[" + char + b"]\x1b[0m" in out
+        assert "\x1b7\x1b[90m⠋\x1b[0m".encode() in out
+        for char in "⠙⠹⠸⠼⠴⠦⠧⠇⠏⠋":
+            assert f"\x1b8\x1b[90m{char}\x1b[0m".encode() in out
 
     async def test_spinner_stops_once_streaming_starts(
         self, make_harness: MakeHarness,
@@ -911,7 +911,7 @@ class TestSpinner:
 
         out = harness.output()
         streamed_at = out.index(b"[Hello")
-        assert b"\x1b8\x1b[90m[" not in out[streamed_at:]
+        assert b"\x1b8\x1b[90m" not in out[streamed_at:]
 
     async def test_spinner_stops_after_the_call(
         self, make_harness: MakeHarness,

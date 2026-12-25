@@ -90,14 +90,14 @@ def _truncation_note(text: str, hint: str = "") -> str:
 
 
 # The overlay shown while waiting for the LLM (or an MCP call).
-SPINNER_FRAMES = b"|/-\\"
-SPINNER_INTERVAL_S = 0.1
+SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+SPINNER_INTERVAL_S = 0.08
 
 
 def _spinner_frame(index: int) -> bytes:
-    """Spinner frame `index` as gray "[c]" with the SGR reset after it."""
+    """Spinner frame `index` in gray with the SGR reset after it."""
     char = SPINNER_FRAMES[index % len(SPINNER_FRAMES)]
-    return sgr().encode() + b"[" + bytes([char]) + b"]\x1b[0m"
+    return f"{sgr()}{char}\x1b[0m".encode()
 
 
 
@@ -213,12 +213,12 @@ class Executor:
     async def _thinking(
         self, awaitable: Awaitable[T], stream: _StreamingFinal | None = None,
     ) -> T:
-        """Await with a gray spinner overlay ([|] [/] [-] [\\]) shown and
-        pty reading paused (so child output cannot corrupt the overlay);
-        both are restored on every exit path, including cancellation.
-        When a streaming final display has started, it already erased the
-        overlay and the streamed text must not be wiped, so neither the
-        spinner nor the erase touches the screen after that."""
+        """Await with a gray spinner overlay shown and pty reading paused
+        (so child output cannot corrupt the overlay); both are restored on
+        every exit path, including cancellation. When a streaming final
+        display has started, it already erased the overlay and the streamed
+        text must not be wiped, so neither the spinner nor the erase touches
+        the screen after that."""
         self._relay.pause_pty()
         write_all(self._stdout_fd, b"\x1b7" + _spinner_frame(0))
         spinner = asyncio.get_running_loop().create_task(self._spin(stream))
