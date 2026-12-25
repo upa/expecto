@@ -7,7 +7,11 @@ terminal, and when you ask the AI agent, it runs commands on your
 behalf until the goal is done.
 
 
-https://github.com/user-attachments/assets/cb0954d9-463a-47a1-9a19-5c9f1441a789
+
+
+https://github.com/user-attachments/assets/9aad54ca-fd0c-4379-b573-2253a691fdf2
+
+
 
 
 
