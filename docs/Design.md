@@ -71,7 +71,7 @@ Passwords typed without echo do not appear on the screen, so they do not reach t
 
 ## 7. TODO
 
-- Resolve the open safety issues (§5).
+- Resolve the open safety issues (§5). `Execution.md` §9 holds the design for `run_command`.
 - Refine the system prompt.
 - Add a token or cost budget per execution.
 - Compact by thinning only old tool results.
