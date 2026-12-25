@@ -5,11 +5,12 @@ import re
 # The color in which expecto writes for itself — the query prompt,
 # [expecto: ...] messages, the echoed command, and the LLM's answer —
 # so it is distinguishable at a glance from what the terminal produced
-# (docs/Terminal.md §6). Set once at startup from config.toml's `color`;
-# the value is an SGR parameter list ("90", "1;36", "38;5;245", ...).
+# (docs/Terminal.md §6). Set once at startup from config.toml's `color`.
+# The default is an SGR parameter rather than an RGB value, so that it
+# follows the terminal's theme.
 DEFAULT_COLOR = "90"  # bright black: gray on most terminals
 
-_SGR_PARAMS = re.compile(r"\d+(;\d+)*")
+_RGB = re.compile(r"#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})")
 _sgr: str = f"\x1b[{DEFAULT_COLOR}m"
 # The query prompt and the text typed into it may have a color of their
 # own (config.toml's `query_color`); None means "same as _sgr".
@@ -17,26 +18,27 @@ _query_sgr: str | None = None
 
 
 def parse_color(value: str) -> str:
-    """Validate an SGR parameter list such as "36" or "1;90".
+    """Turn "#rrggbb" into the SGR parameters of that foreground color.
 
     Raises ValueError on anything else, so an unparseable value cannot
     reach the terminal as a broken escape sequence."""
-    if not _SGR_PARAMS.fullmatch(value):
-        raise ValueError(
-            f"expected SGR parameters like \"36\" or \"1;90\", got {value!r}"
-        )
-    return value
+    match = _RGB.fullmatch(value)
+    if match is None:
+        raise ValueError(f'expected "#rrggbb", got {value!r}')
+    red, green, blue = (int(part, 16) for part in match.groups())
+    return f"38;2;{red};{green};{blue}"
 
 
 def set_color(params: str) -> None:
+    """Set expecto's color, as SGR parameters (see parse_color)."""
     global _sgr
-    _sgr = f"\x1b[{parse_color(params)}m"
+    _sgr = f"\x1b[{params}m"
 
 
 def set_query_color(params: str | None) -> None:
     """Set the query prompt's color; None makes it follow set_color()."""
     global _query_sgr
-    _query_sgr = None if params is None else f"\x1b[{parse_color(params)}m"
+    _query_sgr = None if params is None else f"\x1b[{params}m"
 
 
 def sgr() -> str:

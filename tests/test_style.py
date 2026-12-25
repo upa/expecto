@@ -23,11 +23,17 @@ def restore_default_color() -> Iterator[None]:
 
 
 class TestParseColor:
-    @pytest.mark.parametrize("value", ["36", "1;90", "38;5;245", "0"])
-    def test_accepts_sgr_parameter_lists(self, value: str) -> None:
-        assert parse_color(value) == value
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [("#ffffff", "38;2;255;255;255"), ("#1A2b3c", "38;2;26;43;60")],
+    )
+    def test_converts_rgb_to_sgr(self, value: str, expected: str) -> None:
+        assert parse_color(value) == expected
 
-    @pytest.mark.parametrize("value", ["", "cyan", "36m", "\x1b[36m", "1;", ";1", "3 6"])
+    @pytest.mark.parametrize(
+        "value",
+        ["", "cyan", "36", "1;90", "ffffff", "#fff", "#gggggg", "#ffffff00", "\x1b[36m"],
+    )
     def test_rejects_anything_else(self, value: str) -> None:
         with pytest.raises(ValueError):
             parse_color(value)
@@ -41,11 +47,6 @@ class TestSetColor:
         set_color("1;36")
         assert sgr() == "\x1b[1;36m"
         assert style.sgr() == "\x1b[1;36m"  # read at call time, not import time
-
-    def test_invalid_leaves_sgr_untouched(self) -> None:
-        with pytest.raises(ValueError):
-            set_color("bogus")
-        assert sgr() == "\x1b[90m"
 
 
 class TestSetQueryColor:
@@ -64,9 +65,3 @@ class TestSetQueryColor:
         set_query_color("33")
         set_query_color(None)
         assert query_sgr() == sgr()
-
-    def test_invalid_leaves_query_sgr_untouched(self) -> None:
-        set_query_color("33")
-        with pytest.raises(ValueError):
-            set_query_color("bogus")
-        assert query_sgr() == "\x1b[33m"

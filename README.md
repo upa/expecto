@@ -85,8 +85,8 @@ reasoning_effort = ""           # none/minimal/low/medium/high/xhigh/max
 # Behavior
 shell = ""                      # child command (default: $SHELL)
 hotkey = "ctrl-/"               # hotkey to enter query mode, "ctrl-<char>"
-color = "90"                    # SGR color of expecto's own text, e.g. "36" (cyan), "1;90" (bold gray)
-query_color = ""                # SGR color of the query prompt and its input (default: same as color)
+color = ""                      # color of expecto's own text, "#rrggbb" (default: the terminal's gray)
+query_color = ""                # color of the query prompt and its input, "#rrggbb" (default: same as color)
 confirm_level = "destructive"   # risk level that asks y/n: destructive/mutating/none
 settle_ms = 500                 # idle time to regard command output as settled
 threshold_ms = 30000            # report unsettled output to the LLM after this long

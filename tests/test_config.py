@@ -331,19 +331,19 @@ shell = 3
         assert any("Ctrl-C" in w for w in warnings)
 
     def test_color(self, isolated_home: Path, tmp_path: Path) -> None:
-        config, warnings = _load_toml(tmp_path, 'color = "1;36"\n')
-        assert config.color == "1;36"
+        config, warnings = _load_toml(tmp_path, 'color = "#808080"\n')
+        assert config.color == "38;2;128;128;128"
         assert warnings == []
 
     def test_invalid_color_warns(self, isolated_home: Path, tmp_path: Path) -> None:
-        config, warnings = _load_toml(tmp_path, 'color = "cyan"\n')
+        config, warnings = _load_toml(tmp_path, 'color = "1;36"\n')
         assert config.color == "90"
         assert any("color" in w for w in warnings)
 
 
     def test_query_color(self, isolated_home: Path, tmp_path: Path) -> None:
-        config, warnings = _load_toml(tmp_path, 'query_color = "1;33"\n')
-        assert config.query_color == "1;33"
+        config, warnings = _load_toml(tmp_path, 'query_color = "#ffcc00"\n')
+        assert config.query_color == "38;2;255;204;0"
         assert config.color == "90"
         assert warnings == []
 
