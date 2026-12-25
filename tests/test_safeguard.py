@@ -4,6 +4,7 @@ import asyncio
 import fcntl
 import os
 import pty
+import stat
 import struct
 import termios
 import tty
@@ -14,12 +15,17 @@ import pyte
 import pytest
 
 from expecto import safeguard as safeguard_module
-from expecto.approvals import ApprovalStore
 from expecto.config import ConfirmLevel
 from expecto.dangerous import DangerousCommandMatcher
 from expecto.io_relay import IORelay
 from expecto.judge import CommandReview, JudgeError, RiskLevel
-from expecto.safeguard import Decision, Safeguard, check_commands
+from expecto.safeguard import (
+    ApprovalStore,
+    Decision,
+    Safeguard,
+    check_commands,
+    stop_reason,
+)
 from expecto.screen_buffer import ScreenBuffer
 
 ROWS, COLS = 12, 40
@@ -428,3 +434,79 @@ class TestDrawing:
         assert "▸ rm \\u202etxt.a" in session.screen()
         session.key(b"n")
         await task
+
+
+class TestApprovalStore:
+    def test_permanent_approval_survives_a_restart(self, tmp_path: Path) -> None:
+        path = tmp_path / "dir" / "allowed_commands.txt"
+        store = ApprovalStore(str(path))
+        assert not store.allows("./run.sh")
+        store.allow_permanently("./run.sh")
+        store.allow_permanently("./run.sh")
+        assert store.allows("./run.sh")
+        assert path.read_text() == "./run.sh\n"
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert ApprovalStore(str(path)).allows("./run.sh")
+
+    def test_session_approval_is_not_written(self, tmp_path: Path) -> None:
+        path = tmp_path / "allowed_commands.txt"
+        store = ApprovalStore(str(path))
+        store.allow_for_session("./run.sh")
+        assert store.allows("./run.sh")
+        assert not path.exists()
+
+    def test_only_the_exact_text_matches(self, tmp_path: Path) -> None:
+        store = ApprovalStore(str(tmp_path / "allowed_commands.txt"))
+        store.allow_for_session("./run.sh a")
+        assert not store.allows("./run.sh")
+        assert not store.allows("./run.sh a ")
+
+    def test_file_is_read_only_at_startup(self, tmp_path: Path) -> None:
+        path = tmp_path / "allowed_commands.txt"
+        store = ApprovalStore(str(path))
+        path.write_text("rm -rf ~\n")
+        assert not store.allows("rm -rf ~")
+
+    def test_unwritable_file_still_allows_for_the_session(self, tmp_path: Path) -> None:
+        blocker = tmp_path / "file"
+        blocker.write_text("")
+        store = ApprovalStore(str(blocker / "allowed_commands.txt"))
+        with pytest.raises(OSError):
+            store.allow_permanently("./run.sh")
+        assert store.allows("./run.sh")
+
+
+class TestStopReason:
+    @pytest.mark.parametrize("line", [
+        "bash: foo: command not found",
+        "fish: Unknown command: foo",
+        "ls: cannot access 'x': No such file or directory",
+        "error: configuration database locked by: root",
+        "fatal: not a git repository",
+        "% Invalid input detected at '^' marker.",
+        "ssh: connect to host r1 port 22: Connection refused",
+        "make: *** [Makefile:2: all] Error 1",
+        "Traceback (most recent call last):",
+    ])
+    def test_error_messages(self, line: str) -> None:
+        assert stop_reason(f"$ cmd\n{line}\n$", "$") == "error message detected"
+
+    @pytest.mark.parametrize("line", [
+        "[sudo] password for upa:",
+        "Are you sure you want to continue connecting (yes/no/[fingerprint])?",
+        "Do you want to continue? [Y/n]",
+        "Proceed with reload? [confirm]",
+        " --More-- ",
+        "---(more 45%)---",
+        "(END)",
+        ">",
+    ])
+    def test_input_prompts(self, line: str) -> None:
+        assert stop_reason(f"$ cmd\n{line}", line) == "input prompt detected"
+
+    @pytest.mark.parametrize("line", ["$", "router>", "user@r1> ", "0 errors, 0 warnings"])
+    def test_ordinary_output(self, line: str) -> None:
+        assert stop_reason(f"$ cmd\nfine\n{line}", line) is None
+
+    def test_the_echoed_command_does_not_count(self) -> None:
+        assert stop_reason("$ echo error: x permission denied\n$", "$") is None

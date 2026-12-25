@@ -24,11 +24,10 @@ from expecto.llm_client import (
     StepResult,
 )
 from expecto.mcp_client import TOOL_NAME_PREFIX
-from expecto.output_check import stop_reason
-from expecto.safeguard import Decision, check_commands
+from expecto.safeguard import Decision, check_commands, stop_reason
 from expecto.settle import SettleResult
 from expecto.skills import render_skill, render_skill_file
-from expecto.style import SPINNER_INTERVAL_S, sgr, spinner_frame
+from expecto.style import sgr, spinner
 
 T = TypeVar("T")
 
@@ -231,36 +230,17 @@ class Executor:
     async def _thinking(
         self, awaitable: Awaitable[T], stream: _StreamingFinal | None = None,
     ) -> T:
-        """Await with a gray spinner overlay shown and pty reading paused
-        (so child output cannot corrupt the overlay); both are restored on
-        every exit path, including cancellation. When a streaming final
-        display has started, it already erased the overlay and the streamed
-        text must not be wiped, so neither the spinner nor the erase touches
-        the screen after that."""
+        """Await with a spinner shown and pty reading paused, so that child
+        output cannot corrupt it. A streaming final display that has started
+        replaces the spinner."""
         self._relay.pause_pty()
-        write_all(self._stdout_fd, b"\x1b7" + spinner_frame(0))
-        spinner = asyncio.get_running_loop().create_task(self._spin(stream))
         try:
-            return await awaitable
+            async with spinner(
+                self._stdout_fd, lambda: stream is not None and stream.started,
+            ):
+                return await awaitable
         finally:
-            spinner.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await spinner
-            if stream is None or not stream.started:
-                write_all(self._stdout_fd, b"\x1b8\x1b[J")
             self._relay.resume_pty()
-
-    async def _spin(self, stream: _StreamingFinal | None) -> None:
-        """Redraw the spinner at the saved cursor position every
-        SPINNER_INTERVAL_S until cancelled or the final response starts
-        streaming over that position."""
-        index = 0
-        while True:
-            await asyncio.sleep(SPINNER_INTERVAL_S)
-            if stream is not None and stream.started:
-                return
-            index += 1
-            write_all(self._stdout_fd, b"\x1b8" + spinner_frame(index))
 
     async def execute(self, query: str) -> None:
         """Run one execution (the LLM command-execute-observe loop) on the

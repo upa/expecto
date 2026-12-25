@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Literal
 import openai
 from pydantic import BaseModel
 
-from expecto.jsonl_log import append_entry
+from expecto.llm_client import append_log_entry
 
 if TYPE_CHECKING:
     from openai.types.chat import ChatCompletionMessageParam
@@ -174,7 +174,7 @@ class Judge:
         )
         self._events = []
         self._messages.append({"role": "user", "content": content})
-        append_entry(self._log_file, {
+        append_log_entry(self._log_file, {
             "type": "judge_request", "model": self._model, "review": content,
         })
         try:
@@ -187,11 +187,11 @@ class Judge:
         except Exception as exc:
             error = f"unusable answer: {exc}"
         else:
-            append_entry(self._log_file, {
+            append_log_entry(self._log_file, {
                 "type": "judge_response", **review.model_dump(),
             })
             return review
-        append_entry(self._log_file, {"type": "judge_error", "error": error})
+        append_log_entry(self._log_file, {"type": "judge_error", "error": error})
         raise JudgeError(error)
 
     async def _request(self) -> CommandReview:

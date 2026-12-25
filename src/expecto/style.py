@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import re
+from collections.abc import AsyncIterator, Callable
+
+from expecto.fdio import write_all
 
 # The color in which expecto writes for itself — the query prompt,
 # [expecto: ...] messages, the echoed command, and the LLM's answer —
@@ -51,10 +56,36 @@ def sgr() -> str:
     return _sgr
 
 
-def spinner_frame(index: int) -> bytes:
-    """Spinner frame `index` in expecto's color, with the reset after it."""
-    char = SPINNER_FRAMES[index % len(SPINNER_FRAMES)]
-    return f"{sgr()}{char}\x1b[0m".encode()
+@contextlib.asynccontextmanager
+async def spinner(
+    fd: int, overwritten: Callable[[], bool] = lambda: False,
+) -> AsyncIterator[None]:
+    """Show a spinner at the cursor during the block and erase it after,
+    also on cancellation. Once overwritten() is true, other text has taken
+    its place, and it is neither drawn nor erased any more."""
+    def draw(index: int, control: str) -> None:
+        char = SPINNER_FRAMES[index % len(SPINNER_FRAMES)]
+        write_all(fd, f"{control}{sgr()}{char}\x1b[0m".encode())
+
+    async def spin() -> None:
+        index = 0
+        while True:
+            await asyncio.sleep(SPINNER_INTERVAL_S)
+            if overwritten():
+                return
+            index += 1
+            draw(index, "\x1b8")
+
+    draw(0, "\x1b7")
+    task = asyncio.get_running_loop().create_task(spin())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        if not overwritten():
+            write_all(fd, b"\x1b8\x1b[J")
 
 
 def query_sgr() -> str:

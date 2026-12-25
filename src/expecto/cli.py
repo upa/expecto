@@ -6,7 +6,6 @@ import sys
 
 from dotenv import load_dotenv
 
-from expecto.approvals import ApprovalStore
 from expecto.config import CONFIRM_LEVELS, ExpectoConfig, default_env_file
 from expecto.dangerous import DangerousCommandMatcher
 from expecto.executor import Executor
@@ -18,7 +17,7 @@ from expecto.llm_client import LLMClient, load_agents_md
 from expecto.mcp_client import MCPManager
 from expecto.pty_manager import NESTING_ENV_VAR, PTYManager
 from expecto.query_ui import QueryModeUI
-from expecto.safeguard import Safeguard
+from expecto.safeguard import ApprovalStore, Safeguard
 from expecto.screen_buffer import ScreenBuffer
 from expecto.skills import load_skills
 from expecto.style import set_color, set_query_color, sgr

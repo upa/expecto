@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -15,7 +16,6 @@ from openai.types.chat import (
 from pydantic import BaseModel, ValidationError
 
 from expecto.config import CHARS_PER_TOKEN
-from expecto.jsonl_log import append_entry
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -382,6 +382,15 @@ def _assistant_param(message: ChatCompletionMessage) -> ChatCompletionAssistantM
     return param
 
 
+def append_log_entry(path: str | None, entry: dict[str, object]) -> None:
+    """Append one timestamped entry to the JSONL log. No path, no log."""
+    if path is None:
+        return
+    stamped = {**entry, "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    with open(path, "a") as f:
+        f.write(json.dumps(stamped, ensure_ascii=False) + "\n")
+
+
 class LLMClient:
     """Chat Completions client that owns the running conversation.
 
@@ -438,7 +447,7 @@ class LLMClient:
         self._on_compact = callback
 
     def _log(self, entry: dict[str, object]) -> None:
-        append_entry(self._log_file, entry)
+        append_log_entry(self._log_file, entry)
 
     def set_mcp_tools(self, tools: list[ChatCompletionFunctionToolParam]) -> None:
         """Publish the connected MCP servers' tools to the LLM.

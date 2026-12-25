@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from expecto import safeguard as safeguard_module
-from expecto.approvals import ApprovalStore
 from expecto.config import ConfirmLevel
+from expecto.dangerous import DangerousCommandMatcher
 from expecto.executor import (
     COMMAND_TRUNCATION_HINT,
     MCP_TRUNCATION_HINT,
@@ -31,7 +31,7 @@ from expecto.llm_client import (
     SendKeysParams,
     StepResult,
 )
-from expecto.safeguard import Safeguard
+from expecto.safeguard import ApprovalStore, Safeguard
 from expecto.screen_buffer import ScreenBuffer
 from expecto.skills import Skill
 
@@ -379,6 +379,7 @@ async def make_harness(
                 approvals=ApprovalStore(str(tmp_path / "allowed_commands.txt")),
                 confirm_level=confirm_level,
                 confirm_delay_ms=confirm_delay_ms,
+                dangerous_matcher=DangerousCommandMatcher.load(None)[0],
             ),
             judge=judge,
             settle_ms=settle_ms,
