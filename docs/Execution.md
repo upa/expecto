@@ -17,7 +17,7 @@ See `Skills.md` for `load_skill` and `MCP.md` for MCP tools.
 
 `send_keys` takes special keys as `<CR>`, `<Esc>`, or `<C-c>`, and a literal `<` as `<lt>`. expecto types a line break in the text as Enter because a bare LF is Ctrl-J, which programs bind differently: emacs indents, nano justifies. It types backslash escapes literally so `printf 'a\n'` arrives intact. An unescaped `<` almost always produces an error, which the LLM can correct.
 
-`llm_input_char_interval` makes typing visible key by key. expecto always writes a named key whole, because a program would read a lone ESC as the Esc key. Typing time does not count toward `threshold_ms`.
+`type_interval_ms` makes typing visible key by key. expecto always writes a named key whole, because a program would read a lone ESC as the Esc key. Typing time does not count toward `settle_timeout_ms`.
 
 ## 3. Prompt nudge
 
@@ -33,11 +33,11 @@ expecto ends every execution with one more newline to leave the user at a fresh 
 
 expecto treats output as settled when none arrives for `settle_ms`. It does not use prompt markers because they do not work over ssh or on vendor CLIs.
 
-Output that continues past `threshold_ms` is not an error, because builds and downloads routinely take longer. expecto returns the output so far with a note, and the LLM decides whether to wait, interrupt, or do something else.
+Output that continues past `settle_timeout_ms` is not an error, because builds and downloads routinely take longer. expecto returns the output so far with a note, and the LLM decides whether to wait, interrupt, or do something else.
 
 ## 5. Result size
 
-Without a cap, one `cat` of a large file could overflow the context window in the middle of a query, before compaction can run. expecto therefore cuts results of `run_command`, `send_keys`, and MCP tools to `tool_output_max_percent` of `model_context_window`, estimating 4 characters per token. The default of 4% is close to what Codex CLI and Claude Code allow.
+Without a cap, one `cat` of a large file could overflow the context window in the middle of a query, before compaction can run. expecto therefore cuts results of `run_command`, `send_keys`, and MCP tools to `tool_output_max_percent` of `context_window`, estimating 4 characters per token. The default of 4% is close to what Codex CLI and Claude Code allow.
 
 The cut keeps the beginning and the end, where the first errors and final state are, and adds a note for the LLM.
 
@@ -304,7 +304,7 @@ expecto types the commands one at a time and waits for the output to settle in b
 It drops the remaining commands, along with their approval, when:
 
 - the output of a command matches a built-in list of common error messages and input prompts
-- the output does not settle within `threshold_ms`
+- the output does not settle within `settle_timeout_ms`
 - the user presses Ctrl-C
 
 The list need not be complete. A miss only means that the next command is typed, and a false match only returns control to the worker early.

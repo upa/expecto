@@ -41,12 +41,14 @@ Precedence is built-in defaults < `config.toml` < CLI flags. An empty string mea
 
 ## 4. Errors
 
-Because expecto is a terminal wrapper, running with safe defaults and a warning is better than not starting over a typo. expecto warns about and ignores an unknown key or an invalid value, and ignores a file with a TOML syntax error as a whole.
+Because expecto is a terminal wrapper, running with safe defaults and a warning is better than not starting over a typo. expecto warns about and ignores an unknown key or section, or an invalid value, and ignores a file with a TOML syntax error as a whole.
 
 expecto refuses to start when `OPENAI_API_KEY` is missing or a path given with `--config-dir`, `--config`, `--env`, `--agents-md`, or `--dangerous-patterns-file` does not exist.
+
+expecto also refuses to start when `config.toml` has a key outside a section. If it ignored a misplaced `base_url`, it would send the API key of another service to OpenAI.
 
 expecto silently ignores any other missing configuration file or directory. This includes a path set in `config.toml`, so a mistyped `dangerous_patterns_file` there leaves only the built-in patterns in effect.
 
 ## 5. Context window
 
-expecto reads `model_context_window` from configuration instead of discovering it. OpenAI-compatible APIs have no common way to report it, and probing the endpoints of each backend (llama.cpp, vLLM, ollama, LM Studio) would send requests bound to fail at every start. When it is unset, expecto assumes 128000, the most common size among current models. The session start line shows the value and whether it comes from the config or the default.
+expecto reads `context_window` from configuration instead of discovering it. OpenAI-compatible APIs have no common way to report it, and probing the endpoints of each backend (llama.cpp, vLLM, ollama, LM Studio) would send requests bound to fail at every start. When it is unset, expecto assumes 128000, the most common size among current models. The session start line shows the value and whether it comes from the config or the default.

@@ -154,7 +154,7 @@ class TestRelayPump:
     async def test_wait_settle_settles_after_output_stops(self, make_session: MakeSession) -> None:
         session = await make_session()
         session.child_writes(b"some output")
-        result = await session.relay.wait_settle(settle_ms=30, threshold_ms=5000)
+        result = await session.relay.wait_settle(settle_ms=30, settle_timeout_ms=5000)
         assert result.name == "SETTLED"
 
 

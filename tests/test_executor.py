@@ -324,7 +324,7 @@ async def make_harness(
     async def _make(
         fake_llm: FakeLLMClient,
         settle_ms: int = 10,
-        threshold_ms: int = 5000,
+        settle_timeout_ms: int = 5000,
         judge: FakeJudge | None = None,
         confirm_level: ConfirmLevel = "unknown",
         confirm_delay_ms: int = 5000,
@@ -332,7 +332,7 @@ async def make_harness(
         new_output_max_chars: int = 20000,
         mcp: FakeMCP | None = None,
         skills: list[Skill] | None = None,
-        char_interval_ms: float = -1.0,
+        type_interval_ms: float = -1.0,
         tool_output_max_chars: int = 20480,
     ) -> Harness:
         screen = screen if screen is not None else ScreenBuffer()
@@ -383,11 +383,11 @@ async def make_harness(
             ),
             judge=judge,
             settle_ms=settle_ms,
-            threshold_ms=threshold_ms,
+            settle_timeout_ms=settle_timeout_ms,
             new_output_max_chars=new_output_max_chars,
             mcp=mcp,
             skills=skills,
-            char_interval_ms=char_interval_ms,
+            type_interval_ms=type_interval_ms,
             tool_output_max_chars=tool_output_max_chars,
         )
         run_task = asyncio.create_task(
@@ -580,7 +580,7 @@ class TestExecution:
     async def test_ctrl_c_interrupt_during_settle(self, make_harness: MakeHarness) -> None:
         """User Ctrl-C during the settle wait cancels the execution task."""
         fake_llm = FakeLLMClient(results=[_cmd_result(1, "sleep 100")])
-        harness = await make_harness(fake_llm, settle_ms=200, threshold_ms=30000)
+        harness = await make_harness(fake_llm, settle_ms=200, settle_timeout_ms=30000)
         harness.start("run forever")
         await _until(lambda: b"sleep 100\n" in harness.pty_written)
         harness.user_types(b"\x03")
@@ -748,13 +748,13 @@ class TestExecution:
         assert call_id == "call_1"
         assert output.startswith("Error:")
 
-    async def test_threshold_note_in_tool_output(self, make_harness: MakeHarness) -> None:
-        """When output keeps flowing past the threshold, the tool output carries a note."""
+    async def test_unsettled_note_in_tool_output(self, make_harness: MakeHarness) -> None:
+        """When output keeps flowing past settle_timeout_ms, the tool output carries a note."""
         fake_llm = FakeLLMClient(results=[
             _cmd_result(1, "long-running"),
             _final_result("done"),
         ])
-        harness = await make_harness(fake_llm, settle_ms=500, threshold_ms=50)
+        harness = await make_harness(fake_llm, settle_ms=500, settle_timeout_ms=50)
         stop = asyncio.Event()
 
         async def keep_writing() -> None:
@@ -824,7 +824,7 @@ class TestTypingInterval:
         self, make_harness: MakeHarness,
     ) -> None:
         fake_llm = FakeLLMClient(results=[_cmd_result(1, "ls"), _final_result("ok")])
-        harness = await make_harness(fake_llm, char_interval_ms=-1)
+        harness = await make_harness(fake_llm, type_interval_ms=-1)
         harness.start()
         await harness.wait_done()
         assert b"ls\n" in harness.pty_written
@@ -833,7 +833,7 @@ class TestTypingInterval:
         self, make_harness: MakeHarness,
     ) -> None:
         fake_llm = FakeLLMClient(results=[_cmd_result(1, "ls"), _final_result("ok")])
-        harness = await make_harness(fake_llm, char_interval_ms=0)
+        harness = await make_harness(fake_llm, type_interval_ms=0)
         harness.start()
         await harness.wait_done()
         assert _contains_run(harness.pty_written, [b"l", b"s", b"\n"])
@@ -845,7 +845,7 @@ class TestTypingInterval:
         fake_llm = FakeLLMClient(
             results=[_keys_result(1, "i<Esc>:w<CR>"), _final_result("ok")],
         )
-        harness = await make_harness(fake_llm, char_interval_ms=0)
+        harness = await make_harness(fake_llm, type_interval_ms=0)
         harness.start()
         await harness.wait_done()
         assert _contains_run(
@@ -858,7 +858,7 @@ class TestTypingInterval:
         fake_llm = FakeLLMClient(
             results=[_keys_result(1, "abcde"), _final_result("ok")],
         )
-        harness = await make_harness(fake_llm, char_interval_ms=30)
+        harness = await make_harness(fake_llm, type_interval_ms=30)
         loop = asyncio.get_running_loop()
         start = loop.time()
         harness.start()
@@ -875,7 +875,7 @@ class TestTypingInterval:
         command = "x" * 200
         fake_llm = FakeLLMClient(results=[_cmd_result(1, command)])
         harness = await make_harness(
-            fake_llm, settle_ms=200, threshold_ms=30000, char_interval_ms=20,
+            fake_llm, settle_ms=200, settle_timeout_ms=30000, type_interval_ms=20,
         )
         harness.start()
         await _until(lambda: harness.pty_written.count(b"x") >= 2)
@@ -1520,7 +1520,7 @@ class TestSeveralCommands:
         self, make_harness: MakeHarness,
     ) -> None:
         fake_llm = SilentLLM(results=[_cmd_result(1, "one", "two"), _final_result("ok")])
-        harness = await make_harness(fake_llm, settle_ms=200, threshold_ms=60)
+        harness = await make_harness(fake_llm, settle_ms=200, settle_timeout_ms=60)
         stop = asyncio.Event()
 
         async def keep_writing() -> None:
@@ -1552,7 +1552,7 @@ class TestSeveralCommands:
         fake_llm = SilentLLM(results=[_cmd_result(1, "sleep 100", "reboot")])
         judge = FakeJudge()
         harness = await make_harness(
-            fake_llm, judge=judge, settle_ms=200, threshold_ms=30000,
+            fake_llm, judge=judge, settle_ms=200, settle_timeout_ms=30000,
         )
         harness.start("go")
         await _until(lambda: b"sleep 100\n" in harness.pty_written)
@@ -1637,7 +1637,7 @@ class TestConversationIntegrity:
         """Ctrl-C during a command records the output collected so far as
         the call's result."""
         fake_llm = FakeLLMClient(results=[_cmd_result(1, "sleep 100")])
-        harness = await make_harness(fake_llm, settle_ms=200, threshold_ms=30000)
+        harness = await make_harness(fake_llm, settle_ms=200, settle_timeout_ms=30000)
         harness.start("run it")
         await _until(lambda: b"sleep 100\n" in harness.pty_written)
         harness.user_types(b"\x03")
@@ -1656,7 +1656,7 @@ class TestConversationIntegrity:
             _final_result("done"),
             _cmd_result(2, "sleep 100"),
         ])
-        harness = await make_harness(fake_llm, settle_ms=200, threshold_ms=30000)
+        harness = await make_harness(fake_llm, settle_ms=200, settle_timeout_ms=30000)
         harness.start("first")
         await harness.wait_done()
         assert fake_llm.finish_calls == 1

@@ -100,10 +100,10 @@ class IORelay:
         asyncio.get_running_loop().add_reader(self._pty_fd, self._on_pty)
         self._pty_reader_added = True
 
-    async def wait_settle(self, settle_ms: int, threshold_ms: int) -> SettleResult:
+    async def wait_settle(self, settle_ms: int, settle_timeout_ms: int) -> SettleResult:
         """Wait until pty output settles (see expecto.settle.wait_settle)."""
         assert not self._pty_paused, "wait_settle requires pty reading to be active"
-        return await wait_settle(self._output_seen, settle_ms, threshold_ms)
+        return await wait_settle(self._output_seen, settle_ms, settle_timeout_ms)
 
     def arm_sgr_reset_at_newline(self) -> None:
         """The caller has switched the outer tty color before injecting a

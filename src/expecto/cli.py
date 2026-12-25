@@ -6,7 +6,12 @@ import sys
 
 from dotenv import load_dotenv
 
-from expecto.config import CONFIRM_LEVELS, ExpectoConfig, default_env_file
+from expecto.config import (
+    CONFIRM_LEVELS,
+    ConfigError,
+    ExpectoConfig,
+    default_env_file,
+)
 from expecto.dangerous import DangerousCommandMatcher
 from expecto.executor import Executor
 from expecto.fdio import write_all
@@ -169,6 +174,9 @@ def main(argv: list[str] | None = None) -> None:
     except FileNotFoundError:
         fail(f"config file not found: {args.config}")
         sys.exit(1)
+    except ConfigError as exc:
+        fail(str(exc))
+        sys.exit(1)
     set_color(config.color)
     set_query_color(config.query_color)
     for warning in config_warnings:
@@ -295,11 +303,11 @@ def main(argv: list[str] | None = None) -> None:
         safeguard=safeguard,
         judge=judge,
         settle_ms=config.settle_ms,
-        threshold_ms=config.threshold_ms,
+        settle_timeout_ms=config.settle_timeout_ms,
         new_output_max_chars=config.new_output_max_chars,
         mcp=mcp_manager,
         skills=skills,
-        char_interval_ms=config.llm_input_char_interval,
+        type_interval_ms=config.type_interval_ms,
         tool_output_max_chars=config.tool_output_max_chars(),
     )
 

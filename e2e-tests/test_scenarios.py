@@ -84,7 +84,8 @@ class TestDestructiveConfirmation:
         patterns = tmp_path / "patterns.txt"
         patterns.write_text("E2E_DANGER\n")
         return make_expecto(
-            f'dangerous_patterns_file = "{patterns}"\nconfirm_level = "unknown"\n',
+            f'command_approval.dangerous_patterns_file = "{patterns}"\n'
+            'command_approval.confirm_level = "unknown"\n',
         )
 
     def test_answer_y_runs_the_command(
@@ -376,7 +377,7 @@ class TestSkills:
             "You must now call the run_command tool with this one command "
             "line: `echo SKILL_MARKER_777`\n",
         )
-        session = make_expecto(f'skills_dir = "{tmp_path / "skills"}"\n')
+        session = make_expecto(f'agent.skills_dir = "{tmp_path / "skills"}"\n')
         session.wait_prompt()
         session.enter_query(
             "Use the load_skill tool to load the skill named e2e-skill, "
@@ -405,7 +406,7 @@ class TestCompaction:
         compaction. Invisible on screen, so this is asserted on the log;
         the next query must still work on the compacted conversation."""
         session = make_expecto(
-            "model_context_window = 100\ncompact_thresh_percent = 1\n",
+            "llm.context_window = 100\ncontext.compact_thresh_percent = 1\n",
         )
         session.wait_prompt()
 

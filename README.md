@@ -41,7 +41,7 @@ overrides the model. For example:
 OPENAI_API_KEY=ollama expecto -u http://localhost:11434/v1 -m gpt-oss:20b
 ```
 
-With a local LLM, set `model_context_window` in the config file to the
+With a local LLM, set `context_window` in the config file to the
 context length the server actually runs with (e.g. ollama's `num_ctx`
 or llama-server's `--ctx-size`). expecto cannot ask the backend, so it
 otherwise assumes 128000 tokens, which is often far more than a local
@@ -64,7 +64,7 @@ When you send a query, the terminal output produced since the previous
 query is sent along with it (the amount is capped, configurable via
 `new_output_max_chars`), so the agent also knows what you did by hand
 in between. When the conversation grows past a threshold
-(`compact_thresh_percent` of `model_context_window`), it is compacted: summarized so the session can
+(`compact_thresh_percent` of `context_window`), it is compacted: summarized so the session can
 keep going without exhausting the context window.
 
 
@@ -81,41 +81,45 @@ set it in the environment or in `~/.expecto/.env` (or the file
 given by `--env`).
 
 ```toml
-# LLM connection
-model = "gpt-5.4"               # model name
-base_url = ""                   # API endpoint (default: OpenAI)
-reasoning_effort = ""           # none/minimal/low/medium/high/xhigh/max
-judge_model = ""                # model that reviews commands before they run (default: same as model)
-judge_reasoning_effort = "none" # same choices as reasoning_effort ("" = leave it to the model)
-judge_timeout_ms = 10000        # ask for your approval if a review takes longer than this
+[llm]
+model = "gpt-5.4"               # the LLM to use
+base_url = ""                   # URL of an OpenAI-compatible API (empty: OpenAI)
+reasoning_effort = ""           # none/minimal/low/medium/high/xhigh/max (empty: the model's default)
+context_window = 128000         # context length of the model, in tokens
 
-# Behavior
-shell = ""                      # child command (default: $SHELL)
-hotkey = "ctrl-/"               # hotkey to enter query mode, "ctrl-<char>"
-color = ""                      # color of expecto's own text, "#rrggbb" (default: the terminal's gray)
-query_color = ""                # color of the query prompt and its input, "#rrggbb" (default: same as color)
-confirm_level = "unknown"       # lowest risk level that needs your approval: mutating/unknown/destructive, or never
-confirm_delay_ms = 10000        # how long other commands that change something are shown before they run
-settle_ms = 500                 # idle time to regard command output as settled
-threshold_ms = 30000            # report unsettled output to the LLM after this long
-llm_input_char_interval = 10    # ms between the keys the LLM types (0 = no wait, negative = all at once)
+[terminal]
+shell = ""                      # program to start in the terminal (empty: $SHELL)
+hotkey = "ctrl-/"               # key that opens the query prompt, "ctrl-<char>"
+color = ""                      # text color of expecto and the agent, "#rrggbb" (empty: gray)
+query_color = ""                # text color of your query, "#rrggbb" (empty: same as color)
+scrollback_lines = 5000         # lines of terminal output kept for the agent
 
-# Context for the LLM
-model_context_window = 128000   # the model's context length in tokens (default: 128000)
-compact_thresh_percent = 75     # compact the conversation at this % of model_context_window
-scrollback_lines = 5000         # scrollback buffer capacity
-new_output_max_chars = 20000    # max chars of between-query output sent to the LLM
-tool_output_max_percent = 4     # max size of one command/MCP result, as % of model_context_window
+[agent]
+agents_md_file = ""             # your instructions to the agent (empty: ~/.expecto/AGENTS.md)
+skills_dir = ""                 # directory of your skills (empty: ~/.expecto/skills)
+type_interval_ms = 10           # delay between the keys the agent types (0: key by key without delay, -1: all at once)
+settle_ms = 500                 # a command counts as finished after this long without output
+settle_timeout_ms = 30000       # the agent stops waiting for a command that is still printing after this long
 
-# Files
-log_file = ""                   # JSONL log of queries and LLM requests/responses
-raw_io_log_file = ""            # raw terminal I/O log (for debugging)
-dangerous_patterns_file = ""    # extra dangerous-command regex file
-agents_md_file = ""             # AGENTS.md (default: ~/.expecto/AGENTS.md)
-skills_dir = ""                 # skills (default: ~/.expecto/skills)
+[context]
+compact_thresh_percent = 75     # summarize the conversation when it fills this % of context_window
+new_output_max_chars = 20000    # max characters of recent terminal output sent along with a query
+tool_output_max_percent = 4     # max size of one command's output sent to the LLM, as % of context_window
 
-# MCP
-mcp_connect_timeout_ms = 10000  # per-server connection timeout
+[command_approval]
+confirm_level = "unknown"       # ask before commands of this risk or higher: mutating/unknown/destructive (never: no judging, no asking)
+confirm_delay_ms = 10000        # time you have to stop the other commands before they run (readonly ones run at once)
+judge_model = ""                # the LLM that judges the risk of commands (empty: same as model)
+judge_reasoning_effort = "none" # same values as reasoning_effort (empty: the model's default)
+judge_timeout_ms = 10000        # ask for your approval if judging takes longer than this
+dangerous_patterns_file = ""    # extra regexes for commands always treated as destructive (empty: ~/.expecto/dangerous_patterns.txt)
+
+[log]
+log_file = ""                   # save queries, LLM requests and responses to this file as JSONL (empty: off)
+raw_io_log_file = ""            # save everything you type, including passwords, to this file for debugging (empty: off)
+
+[mcp]
+connect_timeout_ms = 10000      # skip an MCP server that does not connect within this time
 ```
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal, cast
 
@@ -103,6 +104,10 @@ def parse_hotkey(spec: str) -> int:
     return code
 
 
+class ConfigError(Exception):
+    """A config file that expecto refuses to start with."""
+
+
 class _Table:
     """A TOML table consumed key by key; leftovers are unknown keys.
 
@@ -119,7 +124,7 @@ class _Table:
         self._path = path
         self._warnings = warnings
 
-    def _warn(self, key: str, message: str) -> None:
+    def warn(self, key: str, message: str) -> None:
         self._warnings.append(f"{self._path}: {key}: {message}")
 
     def take_str(self, key: str) -> str | None:
@@ -129,7 +134,7 @@ class _Table:
             return None
         value = self._data.pop(key)
         if not isinstance(value, str):
-            self._warn(key, f"expected a string, got {value!r}; using the default")
+            self.warn(key, f"expected a string, got {value!r}; using the default")
             return None
         return value or None
 
@@ -159,7 +164,7 @@ class _Table:
                 expected = "a positive integer"
             else:
                 expected = f"an integer >= {minimum}"
-            self._warn(
+            self.warn(
                 key, f"expected {expected}, got {value!r}; using the default",
             )
             return None
@@ -171,7 +176,7 @@ class _Table:
             return None
         value = self._data.pop(key)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
-            self._warn(
+            self.warn(
                 key, f"expected a number, got {value!r}; using the default",
             )
             return None
@@ -184,7 +189,7 @@ class _Table:
         if not isinstance(value, list) or not all(
             isinstance(item, str) for item in cast("list[object]", value)
         ):
-            self._warn(key, f"expected a list of strings, got {value!r}; ignored")
+            self.warn(key, f"expected a list of strings, got {value!r}; ignored")
             return None
         return cast("list[str]", value)
 
@@ -195,26 +200,24 @@ class _Table:
         if not isinstance(value, dict) or not all(
             isinstance(item, str) for item in cast("dict[str, object]", value).values()
         ):
-            self._warn(key, f"expected a table of strings, got {value!r}; ignored")
+            self.warn(key, f"expected a table of strings, got {value!r}; ignored")
             return None
         return cast("dict[str, str]", value)
 
-    def take_table(self, key: str) -> dict[str, object] | None:
-        """Consume a table-valued key (the only one is [mcp.*])."""
-        if key not in self._data:
-            return None
-        value = self._data.pop(key)
-        if not isinstance(value, dict):
-            self._warn(key, f"expected a table, got {value!r}; ignored")
-            return None
-        return cast("dict[str, object]", value)
+    def take_section(self, name: str) -> _Table:
+        """Consume a section; an absent one is empty."""
+        data = self._data.pop(name, {})
+        assert isinstance(data, dict)  # checked by _apply_toml
+        return _Table(
+            cast("dict[str, object]", data), f"{self._path}: {name}", self._warnings,
+        )
 
     def take_choice(self, key: str, choices: tuple[str, ...]) -> str | None:
         value = self.take_str(key)
         if value is None:
             return None
         if value not in choices:
-            self._warn(
+            self.warn(
                 key,
                 f"must be one of {', '.join(choices)}, got {value!r}; "
                 "using the default",
@@ -225,15 +228,20 @@ class _Table:
     def reject_api_key(self) -> None:
         if "api_key" in self._data:
             self._data.pop("api_key")
-            self._warn(
+            self.warn(
                 "api_key",
                 "API keys are not read from the config file; "
                 "set OPENAI_API_KEY in the environment (ignored)",
             )
 
-    def warn_unknown(self) -> None:
+    def take_rest(self) -> dict[str, object]:
+        """Consume everything that is left."""
+        rest, self._data = self._data, {}
+        return rest
+
+    def warn_unknown(self, kind: str = "key") -> None:
         for key in self._data:
-            self._warn(key, "unknown key (ignored)")
+            self.warn(key, f"unknown {kind} (ignored)")
 
 
 _ENV_REF = re.compile(r"\A\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\Z")
@@ -336,7 +344,7 @@ class ExpectoConfig:
     openai_base_url: str | None = None
     openai_reasoning_effort: ReasoningEffortLevel | None = None
     settle_ms: int = 500
-    threshold_ms: int = 30000
+    settle_timeout_ms: int = 30000
     hotkey: int = DEFAULT_HOTKEY
     color: str = DEFAULT_COLOR
     query_color: str | None = None  # None: same as color
@@ -352,7 +360,7 @@ class ExpectoConfig:
     new_output_max_chars: int = 20000
     # ms between the characters/keys of a tool call typed into the pty;
     # 0 types them one by one without waiting, negative types at once.
-    llm_input_char_interval: float = 10.0
+    type_interval_ms: float = 10.0
     confirm_level: ConfirmLevel = "unknown"
     # How long commands below confirm_level are shown before they run.
     confirm_delay_ms: int = 10000
@@ -379,7 +387,8 @@ class ExpectoConfig:
 
         config_dir (--config-dir) is the directory the default file paths
         are resolved against. An explicitly given config_file that does not
-        exist raises FileNotFoundError; the default path is optional."""
+        exist raises FileNotFoundError; the default path is optional.
+        Raises ConfigError for a key outside a section."""
         config = cls(
             shell=os.environ.get("SHELL", "/bin/bash"),
             openai_api_key=os.environ.get("OPENAI_API_KEY", ""),
@@ -420,61 +429,67 @@ class ExpectoConfig:
         return context_window * self.tool_output_max_percent // 100 * CHARS_PER_TOKEN
 
 
-def _apply_toml(
-    config: ExpectoConfig,
-    data: dict[str, object],
-    path: str,
-    warnings: list[str],
-) -> None:
-    table = _Table(data, path, warnings)
+def _apply_llm(config: ExpectoConfig, table: _Table) -> None:
     table.reject_api_key()
-
-    if (shell := table.take_str("shell")) is not None:
-        config.shell = shell
-    if (hotkey := table.take_str("hotkey")) is not None:
-        try:
-            config.hotkey = parse_hotkey(hotkey)
-        except ValueError as exc:
-            warnings.append(f"{path}: hotkey: {exc}; using the default")
-    if (color := table.take_str("color")) is not None:
-        try:
-            config.color = parse_color(color)
-        except ValueError as exc:
-            warnings.append(f"{path}: color: {exc}; using the default")
-    if (query_color := table.take_str("query_color")) is not None:
-        try:
-            config.query_color = parse_color(query_color)
-        except ValueError as exc:
-            warnings.append(f"{path}: query_color: {exc}; using the default")
-    if (confirm := table.take_choice("confirm_level", CONFIRM_LEVELS)) is not None:
-        config.confirm_level = cast("ConfirmLevel", confirm)
-    if (v := table.take_int("confirm_delay_ms", minimum=0)) is not None:
-        config.confirm_delay_ms = v
-    if (v := table.take_int("scrollback_lines")) is not None:
-        config.scrollback_lines = v
-    if (v := table.take_int("settle_ms")) is not None:
-        config.settle_ms = v
-    if (v := table.take_int("threshold_ms")) is not None:
-        config.threshold_ms = v
-    if (f := table.take_float("llm_input_char_interval")) is not None:
-        config.llm_input_char_interval = f
-    if (log_file := table.take_str("log_file")) is not None:
-        config.log_file = os.path.expanduser(log_file)
-    if (raw_log := table.take_str("raw_io_log_file")) is not None:
-        config.raw_io_log_file = os.path.expanduser(raw_log)
-    if (patterns := table.take_str("dangerous_patterns_file")) is not None:
-        config.dangerous_patterns_file = os.path.expanduser(patterns)
-    if (agents_md := table.take_str("agents_md_file")) is not None:
-        config.agents_md_file = os.path.expanduser(agents_md)
-    if (skills := table.take_str("skills_dir")) is not None:
-        config.skills_dir = os.path.expanduser(skills)
-
     if (model := table.take_str("model")) is not None:
         config.model = model
     if (base_url := table.take_str("base_url")) is not None:
         config.openai_base_url = base_url
     if (effort := table.take_choice("reasoning_effort", REASONING_EFFORT_LEVELS)) is not None:
         config.openai_reasoning_effort = cast("ReasoningEffortLevel", effort)
+    if (v := table.take_int("context_window")) is not None:
+        config.model_context_window = v
+
+
+def _apply_terminal(config: ExpectoConfig, table: _Table) -> None:
+    if (shell := table.take_str("shell")) is not None:
+        config.shell = shell
+    if (hotkey := table.take_str("hotkey")) is not None:
+        try:
+            config.hotkey = parse_hotkey(hotkey)
+        except ValueError as exc:
+            table.warn("hotkey", f"{exc}; using the default")
+    if (color := table.take_str("color")) is not None:
+        try:
+            config.color = parse_color(color)
+        except ValueError as exc:
+            table.warn("color", f"{exc}; using the default")
+    if (query_color := table.take_str("query_color")) is not None:
+        try:
+            config.query_color = parse_color(query_color)
+        except ValueError as exc:
+            table.warn("query_color", f"{exc}; using the default")
+    if (v := table.take_int("scrollback_lines")) is not None:
+        config.scrollback_lines = v
+
+
+def _apply_agent(config: ExpectoConfig, table: _Table) -> None:
+    if (agents_md := table.take_str("agents_md_file")) is not None:
+        config.agents_md_file = os.path.expanduser(agents_md)
+    if (skills := table.take_str("skills_dir")) is not None:
+        config.skills_dir = os.path.expanduser(skills)
+    if (f := table.take_float("type_interval_ms")) is not None:
+        config.type_interval_ms = f
+    if (v := table.take_int("settle_ms")) is not None:
+        config.settle_ms = v
+    if (v := table.take_int("settle_timeout_ms")) is not None:
+        config.settle_timeout_ms = v
+
+
+def _apply_context(config: ExpectoConfig, table: _Table) -> None:
+    if (v := table.take_int("compact_thresh_percent", maximum=100)) is not None:
+        config.compact_thresh_percent = v
+    if (v := table.take_int("new_output_max_chars")) is not None:
+        config.new_output_max_chars = v
+    if (v := table.take_int("tool_output_max_percent", maximum=100)) is not None:
+        config.tool_output_max_percent = v
+
+
+def _apply_command_approval(config: ExpectoConfig, table: _Table) -> None:
+    if (confirm := table.take_choice("confirm_level", CONFIRM_LEVELS)) is not None:
+        config.confirm_level = cast("ConfirmLevel", confirm)
+    if (v := table.take_int("confirm_delay_ms", minimum=0)) is not None:
+        config.confirm_delay_ms = v
     if (judge_model := table.take_str("judge_model")) is not None:
         config.judge_model = judge_model
     if table.take_empty("judge_reasoning_effort"):
@@ -485,18 +500,51 @@ def _apply_toml(
         config.judge_reasoning_effort = cast("ReasoningEffortLevel", effort)
     if (v := table.take_int("judge_timeout_ms")) is not None:
         config.judge_timeout_ms = v
-    if (v := table.take_int("model_context_window")) is not None:
-        config.model_context_window = v
-    if (v := table.take_int("compact_thresh_percent", maximum=100)) is not None:
-        config.compact_thresh_percent = v
-    if (v := table.take_int("tool_output_max_percent", maximum=100)) is not None:
-        config.tool_output_max_percent = v
-    if (v := table.take_int("new_output_max_chars")) is not None:
-        config.new_output_max_chars = v
+    if (patterns := table.take_str("dangerous_patterns_file")) is not None:
+        config.dangerous_patterns_file = os.path.expanduser(patterns)
 
-    if (v := table.take_int("mcp_connect_timeout_ms")) is not None:
+
+def _apply_log(config: ExpectoConfig, table: _Table) -> None:
+    if (log_file := table.take_str("log_file")) is not None:
+        config.log_file = os.path.expanduser(log_file)
+    if (raw_log := table.take_str("raw_io_log_file")) is not None:
+        config.raw_io_log_file = os.path.expanduser(raw_log)
+
+
+_SECTIONS: dict[str, Callable[[ExpectoConfig, _Table], None]] = {
+    "llm": _apply_llm,
+    "terminal": _apply_terminal,
+    "agent": _apply_agent,
+    "context": _apply_context,
+    "command_approval": _apply_command_approval,
+    "log": _apply_log,
+}
+
+
+def _apply_toml(
+    config: ExpectoConfig,
+    data: dict[str, object],
+    path: str,
+    warnings: list[str],
+) -> None:
+    root = _Table(data, path, warnings)
+    root.reject_api_key()
+    for key, value in data.items():
+        # Ignoring such a key with a warning, like an unknown one, could
+        # send the API key of another service to the default base_url.
+        if not isinstance(value, dict) and key != "api_key":
+            raise ConfigError(
+                f"{path}: {key}: settings must be in a section, such as [llm]",
+            )
+
+    for name, apply in _SECTIONS.items():
+        section = root.take_section(name)
+        apply(config, section)
+        section.warn_unknown()
+
+    mcp = root.take_section("mcp")
+    if (v := mcp.take_int("connect_timeout_ms")) is not None:
         config.mcp_connect_timeout_ms = v
-    if (mcp := table.take_table("mcp")) is not None:
-        config.mcp_servers = _parse_mcp_servers(mcp, path, warnings)
+    config.mcp_servers = _parse_mcp_servers(mcp.take_rest(), path, warnings)
 
-    table.warn_unknown()
+    root.warn_unknown("section")

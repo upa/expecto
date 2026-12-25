@@ -222,9 +222,23 @@ class TestStartupErrors:
         self._isolate(monkeypatch, tmp_path)
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
         config_file = tmp_path / "config.toml"
-        config_file.write_text("unknown_key = 1\n")
+        config_file.write_text("[llm]\nunknown_key = 1\n")
         with pytest.raises(SystemExit):
             main(["--config", str(config_file)])
         err = capsys.readouterr().err
         assert "expecto: warning:" in err
         assert "unknown_key" in err
+
+    def test_key_outside_a_section_exits(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        self._isolate(monkeypatch, tmp_path)
+        config_file = tmp_path / "config.toml"
+        config_file.write_text('base_url = "http://localhost/v1"\n')
+        with pytest.raises(SystemExit) as exc_info:
+            main(["--config", str(config_file)])
+        assert exc_info.value.code == 1
+        assert "base_url: settings must be in a section" in capsys.readouterr().err

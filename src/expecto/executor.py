@@ -193,11 +193,11 @@ class Executor:
         safeguard: Safeguard,
         judge: ReviewEvents,
         settle_ms: int = 500,
-        threshold_ms: int = 30000,
+        settle_timeout_ms: int = 30000,
         new_output_max_chars: int = 20000,
         mcp: MCPCaller | None = None,
         skills: list[Skill] | None = None,
-        char_interval_ms: float = 10.0,
+        type_interval_ms: float = 10.0,
         tool_output_max_chars: int = (
             DEFAULT_CONTEXT_WINDOW * 4 // 100 * CHARS_PER_TOKEN
         ),
@@ -210,11 +210,11 @@ class Executor:
         self._safeguard = safeguard
         self._judge = judge
         self._settle_ms = settle_ms
-        self._threshold_ms = threshold_ms
+        self._settle_timeout_ms = settle_timeout_ms
         self._new_output_max_chars = new_output_max_chars
         self._mcp = mcp
         self._skills: dict[str, Skill] = {s.name: s for s in skills or []}
-        self._char_interval_ms = char_interval_ms
+        self._type_interval_ms = type_interval_ms
         self._tool_output_max_chars = tool_output_max_chars
 
         # Where the previous execution ended: the next query sends only
@@ -257,7 +257,7 @@ class Executor:
         try:
             # Let any output still in flight settle, so the LLM sees a
             # stable screen. Nothing is written to the pty here.
-            await self._relay.wait_settle(self._settle_ms, self._threshold_ms)
+            await self._relay.wait_settle(self._settle_ms, self._settle_timeout_ms)
 
             result: StepResult | None = None
             # No step limit: the loop runs until the LLM answers without
@@ -359,7 +359,7 @@ class Executor:
             return
         self._nudge_pending = False
         self._write_to_pty(b"\n")
-        await self._relay.wait_settle(self._settle_ms, self._threshold_ms)
+        await self._relay.wait_settle(self._settle_ms, self._settle_timeout_ms)
 
     def _new_output_since_last(self) -> str | None:
         """Terminal output produced since the previous execution ended
@@ -489,13 +489,13 @@ class Executor:
         try:
             await self._type_to_pty([char.encode() for char in command] + [b"\n"])
             # Settle is measured from the last typed key, so typing time
-            # does not count toward threshold_ms.
+            # does not count toward settle_timeout_ms.
             result = await self._relay.wait_settle(
-                self._settle_ms, self._threshold_ms,
+                self._settle_ms, self._settle_timeout_ms,
             )
         finally:
             self._relay.flush_sgr_reset()
-        return result != SettleResult.THRESHOLD
+        return result != SettleResult.TIMEOUT
 
     async def _run_send_keys(self, call_id: str, params: SendKeysParams) -> None:
         # The LLM is driving the terminal itself now; a later newline
@@ -512,7 +512,7 @@ class Executor:
         try:
             await self._type_to_pty(units)
             settle_result = await self._relay.wait_settle(
-                self._settle_ms, self._threshold_ms,
+                self._settle_ms, self._settle_timeout_ms,
             )
         except asyncio.CancelledError:
             self._llm.add_tool_output(
@@ -524,25 +524,25 @@ class Executor:
             raise
 
         result = self._screen_result()
-        if settle_result == SettleResult.THRESHOLD:
+        if settle_result == SettleResult.TIMEOUT:
             result += self._unsettled_note()
         self._llm.add_tool_output(call_id, result)
 
     def _unsettled_note(self) -> str:
         return (
-            f"\n[Note] Output did not settle within {self._threshold_ms / 1000:g}s. "
+            f"\n[Note] Output did not settle within {self._settle_timeout_ms / 1000:g}s. "
             "The command may still be running."
         )
 
     async def _type_to_pty(self, units: list[bytes]) -> None:
         """Write a tool call's characters/keys to the pty. With a
-        non-negative char_interval_ms they go one unit at a time, so the
+        non-negative type_interval_ms they go one unit at a time, so the
         echo shows them being typed; each write yields to the event loop
         (even at 0 ms) so the relay pump can draw the echo in between."""
-        if self._char_interval_ms < 0:
+        if self._type_interval_ms < 0:
             self._write_to_pty(b"".join(units))
             return
-        delay = self._char_interval_ms / 1000
+        delay = self._type_interval_ms / 1000
         for index, unit in enumerate(units):
             if index > 0:
                 await asyncio.sleep(delay)
