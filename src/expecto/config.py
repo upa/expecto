@@ -229,7 +229,7 @@ _ENV_REF = re.compile(r"\A\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\Z")
 
 @dataclass
 class MCPServerConfig:
-    """One MCP server from a [mcp.<name>] table (see design/MCP.md)."""
+    """One MCP server from a [mcp.<name>] table (see docs/MCP.md)."""
 
     name: str
     type: MCPServerType

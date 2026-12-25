@@ -292,7 +292,7 @@ def main(argv: list[str] | None = None) -> None:
             f"ctxlen: {context_window} by {context_source})",
         )
         # MCP servers are connected before the child starts: their tools
-        # must be known before the first LLM request (design/MCP.md §3),
+        # must be known before the first LLM request (docs/MCP.md §2),
         # and warnings still print with the tty in its normal mode.
         if mcp_manager is not None:
             status(f"connecting to {len(config.mcp_servers)} MCP server(s)...")

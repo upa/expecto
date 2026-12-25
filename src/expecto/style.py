@@ -5,7 +5,7 @@ import re
 # The color in which expecto writes for itself — the query prompt,
 # [expecto: ...] messages, the echoed command, and the LLM's answer —
 # so it is distinguishable at a glance from what the terminal produced
-# (DESIGN.md §5.11). Set once at startup from config.toml's `color`;
+# (docs/Terminal.md §6). Set once at startup from config.toml's `color`;
 # the value is an SGR parameter list ("90", "1;36", "38;5;245", ...).
 DEFAULT_COLOR = "90"  # bright black: gray on most terminals
 

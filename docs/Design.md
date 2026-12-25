@@ -1,0 +1,70 @@
+# expecto design
+
+## 1. Purpose
+
+expecto wraps the tty itself, not a shell, so the LLM can operate whatever the terminal connects to, including `ssh` hosts and router or switch CLIs. For the same reason, nothing may depend on PS1 or readline.
+
+Non-goals: Windows, GUI or TUI dashboards, multiplexer features, secret management or password dialogs, and audit logging.
+
+## 2. Operation
+
+```
+[passthrough] --(hotkey)--> [query] --(Enter)--> [executing]
+      ^                        |                      |
+      +-----(Esc / Ctrl-C)-----+                      |
+      +-------(final answer, error, or Ctrl-C)--------+
+```
+
+passthrough relays bytes in both directions and records the screen. query collects the request, and executing runs the LLM's command-execute-observe loop (`Execution.md`). In query and executing, expecto withholds user input from the child.
+
+The conversation continues across queries for the entire session, however an execution ends (`Conversation.md`).
+
+## 3. Concurrency
+
+Everything runs on one asyncio event loop without threads or locks. Making only the LLM calls asynchronous would require bridging two concurrency models.
+
+One always-on relay moves bytes between the terminal and the child from synchronous fd callbacks, which need no extra buffering layer. Every wait (output settling, a key press, or the LLM) awaits an event, so relay logic exists only once.
+
+An execution runs as one task that Ctrl-C cancels. Cancellation reaches every await, aborts the HTTP request in flight, and needs no interrupt flags. Because cancellation is normal control flow, expecto does not put tasks in a task group, which would tie their fates together.
+
+expecto writes the JSONL log synchronously because entries are small and a worker thread would break the no-threads rule.
+
+## 4. Session lifecycle
+
+`expecto -- ssh myrouter` runs a command with arguments; `--shell` and the `shell` key take a single executable without arguments.
+
+When the child exits, expecto cancels any running execution and exits with the child's exit status.
+
+expecto restores terminal settings on every normal or exceptional exit, but not on SIGTERM because it installs no handler; `stty sane` or `reset` recovers the terminal.
+
+expecto refuses nested sessions because the outer expecto would capture the hotkey. It gives the child `EXPECTO_ACTIVE=1` and does not start when `EXPECTO_ACTIVE` is set. `env -u EXPECTO_ACTIVE expecto` bypasses the check; expecto does not detect nesting across `ssh`.
+
+## 5. Safety
+
+The real safeguard is that the user sees every command and its output and can press Ctrl-C at any time. Sandboxing cannot reach a remote target, so the only other means is a gate before execution, which lowers risk without guaranteeing anything (`Execution.md`).
+
+expecto does not mask secrets. Whatever appears on the screen can reach the LLM and the `--log-file` log. Passwords typed without echo do not appear on the screen, but the `--raw-io-log-file` log records all input.
+
+## 6. Accepted limitations
+
+- expecto draws the query prompt over full-screen programs (`vim`, `less`, `top`). This affects only painted cells and Ctrl-L repaints them, so switching screens is not worth the machinery.
+- expecto judges settling by silence, so a slow command can look finished.
+- Key handling during IME composition is unverified.
+- Each step sends the entire history, so cost grows faster than the number of steps. Compaction runs only between queries, and expecto enforces no token or cost budget.
+
+## 7. TODO
+
+- Mask secrets in screen text sent to the LLM (values on lines with `password`, `token`, `secret`), without guaranteeing completeness.
+- Refine the system prompt.
+- Add a token or cost budget per execution.
+- Compact by thinning only old tool results.
+- Detect command completion with shell integration (OSC 133, PS1 markers) in the user's own shell.
+- Relay stdio MCP server stderr through the pump.
+- Reconnect MCP servers that die mid-session.
+- Support MCP resources and prompts.
+- Filter MCP tools per server.
+- Cap very large `SKILL.md` files.
+- Support project-local skills.
+- Add `--hotkey` and `--settle-ms` flags.
+- Support session recording or screenshots for verification.
+- Support several concurrent sessions.

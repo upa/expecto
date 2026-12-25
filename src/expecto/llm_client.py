@@ -132,7 +132,7 @@ def build_system_prompt(
     user's AGENTS.md, each when present.
 
     All of them are settled at startup and fixed for the whole session,
-    so the prompt prefix stays cached (design/Conversation.md §2)."""
+    so the prompt prefix stays cached (docs/Conversation.md §2)."""
     prompt = SYSTEM_PROMPT
     if skills:
         prompt += SKILLS_SECTION_HEADER + "".join(
@@ -303,7 +303,7 @@ TOOLS: list[ChatCompletionFunctionToolParam] = [
 
 @dataclass
 class MCPToolParams:
-    """A call to a tool provided by an MCP server (design/MCP.md §5)."""
+    """A call to a tool provided by an MCP server (docs/MCP.md §4)."""
 
     name: str                          # the qualified mcp__server__tool name
     arguments: dict[str, object]
@@ -400,7 +400,7 @@ class LLMClient:
     queries, tool calls/outputs, and final responses across the whole
     session. It is append-only (for prompt-cache hits) and compacted
     transparently when it grows past compact_thresh_percent of the context
-    window (design/Conversation.md)."""
+    window (docs/Conversation.md)."""
 
     def __init__(
         self,
@@ -450,7 +450,7 @@ class LLMClient:
 
         Called once at startup, after the servers are connected and before
         any request: the tools definition and the system prompt have to be
-        identical on every request of the session (design/Conversation.md
+        identical on every request of the session (docs/Conversation.md
         §2), so this rewrites the still-untouched system message and may
         not be called once the conversation has started."""
         assert len(self._messages) == 1, "MCP tools must be set before the first query"
@@ -542,7 +542,7 @@ class LLMClient:
         # Raw chunk streaming, assembled by hand: the SDK's auto-parsing
         # stream helper refuses to parse a call to a non-strict function
         # tool, and MCP tool schemas are passed through without strict
-        # (design/MCP.md §4).
+        # (docs/MCP.md §3).
         stream = await self._client.chat.completions.create(
             model=self._config.model,
             messages=self._messages,

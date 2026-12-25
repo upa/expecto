@@ -511,7 +511,7 @@ class Executor:
 
     def _run_load_skill(self, call_id: str, params: LoadSkillParams) -> None:
         """Hand the LLM one of the user's skills, or a file bundled with
-        it (design/Skills.md).
+        it (docs/Skills.md).
 
         Synchronous, and read here rather than through run_command: the
         skills live on the machine expecto runs on, which is not
@@ -542,7 +542,7 @@ class Executor:
         self._llm.add_tool_output(call_id, output)
 
     async def _run_mcp_call(self, call_id: str, params: MCPToolParams) -> None:
-        """Call an MCP tool and record its result (design/MCP.md §5).
+        """Call an MCP tool and record its result (docs/MCP.md §4).
 
         No mark / settle wait: an MCP call produces no terminal output.
         The call is shown on screen so it stays as visible as a command,

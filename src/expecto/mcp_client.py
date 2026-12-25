@@ -42,7 +42,7 @@ class MCPTool:
 
 
 class MCPManager:
-    """Client side of the configured MCP servers (design/MCP.md).
+    """Client side of the configured MCP servers (docs/MCP.md).
 
     Connects at session start, keeps every session open for the whole
     expecto session, and closes them all at the end. A server that fails
@@ -133,7 +133,7 @@ class MCPManager:
 
         The server's own input schema is passed through without `strict`:
         arbitrary MCP schemas do not meet strict mode's requirements, and
-        the server validates its arguments anyway (design/MCP.md §4)."""
+        the server validates its arguments anyway (docs/MCP.md §3)."""
         return [
             {
                 "type": "function",
@@ -180,7 +180,7 @@ class MCPManager:
         """Close every session and transport (stdio children are stopped).
 
         Must run in the task that opened them: the SDK's transports are
-        anyio cancel scopes (design/MCP.md §3)."""
+        anyio cancel scopes (docs/MCP.md §2)."""
         self._sessions.clear()
         self._tools.clear()
         with contextlib.suppress(Exception):

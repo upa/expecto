@@ -9,7 +9,7 @@ FRONTMATTER_FENCE = "---"
 
 @dataclass(frozen=True)
 class Skill:
-    """One skill from <skills_dir>/<name>/SKILL.md (design/Skills.md).
+    """One skill from <skills_dir>/<name>/SKILL.md (docs/Skills.md).
 
     The description is what the model selects on (it is listed in the
     system prompt); the body is what load_skill returns; files are the
