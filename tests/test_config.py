@@ -254,12 +254,12 @@ shell = 3
         assert config.compact_thresh_percent == 75
         assert any("compact_thresh" in w and "unknown key" in w for w in warnings)
 
-    def test_llm_input_char_interval_defaults_to_disabled(
+    def test_llm_input_char_interval_default(
         self, isolated_home: Path, tmp_path: Path,
     ) -> None:
         config, warnings = _load_toml(tmp_path, "")
         assert warnings == []
-        assert config.llm_input_char_interval < 0
+        assert config.llm_input_char_interval == 15.0
 
     @pytest.mark.parametrize(
         ("value", "expected"),
@@ -281,7 +281,7 @@ shell = 3
         config, warnings = _load_toml(
             tmp_path, f"llm_input_char_interval = {value}\n",
         )
-        assert config.llm_input_char_interval == -1.0
+        assert config.llm_input_char_interval == 15.0
         assert any(
             "llm_input_char_interval" in w and "expected a number" in w
             for w in warnings

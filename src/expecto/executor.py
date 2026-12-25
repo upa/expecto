@@ -183,7 +183,7 @@ class Executor:
         new_output_max_chars: int = 20000,
         mcp: MCPCaller | None = None,
         skills: list[Skill] | None = None,
-        char_interval_ms: float = -1.0,
+        char_interval_ms: float = 15.0,
         tool_output_max_chars: int = (
             DEFAULT_CONTEXT_WINDOW * 4 // 100 * CHARS_PER_TOKEN
         ),

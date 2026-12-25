@@ -90,7 +90,7 @@ query_color = ""                # SGR color of the query prompt and its input (d
 confirm_level = "destructive"   # risk level that asks y/n: destructive/mutating/none
 settle_ms = 500                 # idle time to regard command output as settled
 threshold_ms = 30000            # report unsettled output to the LLM after this long
-llm_input_char_interval = -1    # ms between the keys the LLM types (0 = no wait, negative = all at once)
+llm_input_char_interval = 15    # ms between the keys the LLM types (0 = no wait, negative = all at once)
 
 # Context for the LLM
 model_context_window = 128000   # the model's context length in tokens (default: 128000)
