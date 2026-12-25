@@ -18,7 +18,7 @@ _query_sgr: str | None = None
 
 
 # Shown while waiting for an LLM or an MCP call.
-SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+SPINNER_FRAMES = "⠋⠙⠸⢰⣠⣄⡆⠇"
 SPINNER_INTERVAL_S = 0.08
 
 

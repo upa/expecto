@@ -918,7 +918,7 @@ class TestSpinner:
 
         out = harness.output()
         assert "\x1b7\x1b[90m⠋\x1b[0m".encode() in out
-        for char in "⠙⠹⠸⠼⠴⠦⠧⠇⠏⠋":
+        for char in "⠙⠸⢰⣠⣄⡆⠇⠋":
             assert f"\x1b8\x1b[90m{char}\x1b[0m".encode() in out
 
     async def test_spinner_stops_once_streaming_starts(
