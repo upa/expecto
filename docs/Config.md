@@ -40,9 +40,9 @@ Precedence is built-in defaults < `config.toml` < CLI flags. An empty string mea
 
 Because expecto is a terminal wrapper, running with safe defaults and a warning is better than not starting over a typo. expecto warns about and ignores an unknown key or an invalid value, and ignores a file with a TOML syntax error as a whole.
 
-expecto refuses to start when `OPENAI_API_KEY` is missing or a path given with `--config-dir`, `--config`, `--env`, or `--agents-md` does not exist.
+expecto refuses to start when `OPENAI_API_KEY` is missing or a path given with `--config-dir`, `--config`, `--env`, `--agents-md`, or `--dangerous-patterns-file` does not exist.
 
-expecto silently ignores any other missing configuration file or directory. This includes the path given with `--dangerous-patterns-file`, so a mistyped path there leaves only the built-in patterns in effect.
+expecto silently ignores any other missing configuration file or directory. This includes a path set in `config.toml`, so a mistyped `dangerous_patterns_file` there leaves only the built-in patterns in effect.
 
 ## 5. Context window
 

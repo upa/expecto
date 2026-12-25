@@ -192,6 +192,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.confirm_level is not None:
         config.confirm_level = args.confirm_level
     if args.dangerous_patterns_file is not None:
+        if not os.path.exists(args.dangerous_patterns_file):
+            fail(f"dangerous patterns file not found: {args.dangerous_patterns_file}")
+            sys.exit(1)
         config.dangerous_patterns_file = args.dangerous_patterns_file
     if args.agents_md is not None:
         if not os.path.exists(args.agents_md):
