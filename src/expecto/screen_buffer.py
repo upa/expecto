@@ -137,6 +137,10 @@ class ScreenBuffer:
         """The cursor position as (row, column), 0-based."""
         return self._screen.cursor.y, self._screen.cursor.x
 
+    def get_cursor_line(self) -> str:
+        """The text of the row the cursor is on."""
+        return self._render_screen_row(self._screen.cursor.y)
+
     def get_cursor_col(self) -> int:
         return self._screen.cursor.x
 

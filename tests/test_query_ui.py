@@ -7,18 +7,18 @@ import termios
 
 import pyte
 
-from expecto.query_ui import QueryModeUI, _display_width
+from expecto.query_ui import QueryModeUI, display_width
 
 
 class TestDisplayWidth:
     def test_ascii(self) -> None:
-        assert _display_width("hello") == 5
+        assert display_width("hello") == 5
 
     def test_cjk(self) -> None:
-        assert _display_width("あいう") == 6
+        assert display_width("あいう") == 6
 
     def test_mixed(self) -> None:
-        assert _display_width("hello世界") == 9
+        assert display_width("hello世界") == 9
 
 
 class TestQueryModeUI:

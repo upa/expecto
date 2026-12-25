@@ -17,6 +17,11 @@ _sgr: str = f"\x1b[{DEFAULT_COLOR}m"
 _query_sgr: str | None = None
 
 
+# Shown while waiting for an LLM or an MCP call.
+SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+SPINNER_INTERVAL_S = 0.08
+
+
 def parse_color(value: str) -> str:
     """Turn "#rrggbb" into the SGR parameters of that foreground color.
 
@@ -44,6 +49,12 @@ def set_query_color(params: str | None) -> None:
 def sgr() -> str:
     """The escape sequence that switches the outer tty to expecto's color."""
     return _sgr
+
+
+def spinner_frame(index: int) -> bytes:
+    """Spinner frame `index` in expecto's color, with the reset after it."""
+    char = SPINNER_FRAMES[index % len(SPINNER_FRAMES)]
+    return f"{sgr()}{char}\x1b[0m".encode()
 
 
 def query_sgr() -> str:

@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
+from typing import TYPE_CHECKING, Protocol, TypeVar
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
-    from expecto.dangerous import DangerousCommandMatcher
     from expecto.io_relay import IORelay
+    from expecto.safeguard import Safeguard
     from expecto.screen_buffer import ScreenBuffer, ScreenMark
     from expecto.skills import Skill
 
@@ -19,28 +19,30 @@ from expecto.llm_client import (
     LoadSkillParams,
     MCPToolParams,
     ParsedToolCall,
-    RiskLevel,
     RunCommandParams,
     SendKeysParams,
     StepResult,
 )
 from expecto.mcp_client import TOOL_NAME_PREFIX
-from expecto.skills import render_skill, render_skill_file
+from expecto.output_check import stop_reason
+from expecto.safeguard import Decision, check_commands
 from expecto.settle import SettleResult
-from expecto.style import sgr
+from expecto.skills import render_skill, render_skill_file
+from expecto.style import SPINNER_INTERVAL_S, sgr, spinner_frame
 
 T = TypeVar("T")
 
-ConfirmLevel = Literal["destructive", "mutating", "none"]
+# This many declined run_command calls in a row end the execution.
+MAX_DECLINES = 3
 
 DECLINED_TOOL_OUTPUT = (
-    "Command was not executed: the user declined to run it. "
+    "The commands were not executed: the user declined to run them. "
     "Take a different approach, or stop calling tools and explain why the "
-    "goal cannot be achieved without it."
+    "goal cannot be achieved without them."
 )
 
 INTERRUPTED_TOOL_OUTPUT = (
-    "The task was interrupted by the user before this command was executed."
+    "The task was interrupted by the user before this call was executed."
 )
 
 # What a truncation note suggests for getting at the omitted middle.
@@ -89,16 +91,17 @@ def _truncation_note(text: str, hint: str = "") -> str:
     return f"{note} {hint}" if hint else note
 
 
-# The overlay shown while waiting for the LLM (or an MCP call).
-SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-SPINNER_INTERVAL_S = 0.08
-
-
-def _spinner_frame(index: int) -> bytes:
-    """Spinner frame `index` in gray with the SGR reset after it."""
-    char = SPINNER_FRAMES[index % len(SPINNER_FRAMES)]
-    return f"{sgr()}{char}\x1b[0m".encode()
-
+def _join_outputs(outputs: list[str]) -> str:
+    """The outputs of consecutive commands as one text. Each one ends with
+    the prompt that the echo of the next command continues, so that line
+    is shown only once."""
+    lines: list[str] = []
+    for output in outputs:
+        new = output.split("\n")
+        if lines and new[0].startswith(lines[-1]):
+            lines.pop()
+        lines.extend(new)
+    return "\n".join(lines)
 
 
 class MCPCaller(Protocol):
@@ -140,6 +143,18 @@ class LLMStepper(Protocol):
     def finish_query(self) -> None: ...
 
 
+class ReviewEvents(Protocol):
+    """What the judge is told between reviews, as seen by the Executor."""
+
+    def record_goal(self, goal: str) -> None: ...
+
+    def record_commands(self, status: str) -> None: ...
+
+    def record_send_keys(self, keys: str) -> None: ...
+
+    def record_mcp_call(self, name: str, arguments: dict[str, object]) -> None: ...
+
+
 class _StreamingFinal:
     """Streams the final response text to the outer tty as it arrives.
 
@@ -176,10 +191,10 @@ class Executor:
         write_to_pty: Callable[[bytes], None],
         stdout_fd: int,
         relay: IORelay,
+        safeguard: Safeguard,
+        judge: ReviewEvents,
         settle_ms: int = 500,
         threshold_ms: int = 30000,
-        confirm_level: ConfirmLevel = "destructive",
-        dangerous_matcher: DangerousCommandMatcher | None = None,
         new_output_max_chars: int = 20000,
         mcp: MCPCaller | None = None,
         skills: list[Skill] | None = None,
@@ -193,10 +208,10 @@ class Executor:
         self._write_to_pty = write_to_pty
         self._stdout_fd = stdout_fd
         self._relay = relay
+        self._safeguard = safeguard
+        self._judge = judge
         self._settle_ms = settle_ms
         self._threshold_ms = threshold_ms
-        self._confirm_level = confirm_level
-        self._dangerous_matcher = dangerous_matcher
         self._new_output_max_chars = new_output_max_chars
         self._mcp = mcp
         self._skills: dict[str, Skill] = {s.name: s for s in skills or []}
@@ -209,6 +224,9 @@ class Executor:
         # Whether this execution still owes the terminal a prompt nudge
         # (see _nudge_prompt).
         self._nudge_pending: bool = False
+        # Whether this execution has typed anything (see execute()).
+        self._typed: bool = False
+        self._declines: int = 0
 
     async def _thinking(
         self, awaitable: Awaitable[T], stream: _StreamingFinal | None = None,
@@ -220,7 +238,7 @@ class Executor:
         text must not be wiped, so neither the spinner nor the erase touches
         the screen after that."""
         self._relay.pause_pty()
-        write_all(self._stdout_fd, b"\x1b7" + _spinner_frame(0))
+        write_all(self._stdout_fd, b"\x1b7" + spinner_frame(0))
         spinner = asyncio.get_running_loop().create_task(self._spin(stream))
         try:
             return await awaitable
@@ -242,7 +260,7 @@ class Executor:
             if stream is not None and stream.started:
                 return
             index += 1
-            write_all(self._stdout_fd, b"\x1b8" + _spinner_frame(index))
+            write_all(self._stdout_fd, b"\x1b8" + spinner_frame(index))
 
     async def execute(self, query: str) -> None:
         """Run one execution (the LLM command-execute-observe loop) on the
@@ -253,6 +271,9 @@ class Executor:
         # actually about to be injected (see _nudge_prompt); until then the
         # terminal is left exactly as the user had it.
         self._nudge_pending = True
+        self._typed = False
+        self._declines = 0
+        self._judge.record_goal(query)
         try:
             # Let any output still in flight settle, so the LLM sees a
             # stable screen. Nothing is written to the pty here.
@@ -294,6 +315,13 @@ class Executor:
                 try:
                     for index, call in enumerate(result.tool_calls):
                         await self._run_tool_call(call)
+                        if self._declines >= MAX_DECLINES:
+                            for missed in result.tool_calls[index + 1:]:
+                                self._llm.add_tool_output(
+                                    missed.call_id, DECLINED_TOOL_OUTPUT,
+                                )
+                            self._show_end(f"stopped: declined {MAX_DECLINES} times")
+                            return
                 except asyncio.CancelledError:
                     # _run_tool_call records its own call on every exit
                     # path; record the calls that never started so the
@@ -310,6 +338,11 @@ class Executor:
                 # and break the line before the interrupted note.
                 write_all(self._stdout_fd, b"\x1b[0m\r\n")
             self._show_end("interrupted")
+            if self._typed:
+                # A silent command looks finished, so whether one is still
+                # running is unknown.
+                with contextlib.suppress(OSError):
+                    self._write_to_pty(b"\x03")
             raise
         finally:
             self._relay.flush_sgr_reset()
@@ -387,83 +420,139 @@ class Executor:
             return
 
         if isinstance(call.params, RunCommandParams):
-            risk, matched = self._effective_risk(call.params)
-            if self._needs_confirmation(risk):
-                detail = (
-                    f"matched pattern: {matched}"
-                    if matched is not None
-                    else call.params.risk_reason
-                )
-                try:
-                    confirmed = await self._confirm_command(
-                        call.params.command, risk, detail,
-                    )
-                except asyncio.CancelledError:
-                    self._llm.add_tool_output(call.call_id, INTERRUPTED_TOOL_OUTPUT)
-                    raise
-                if not confirmed:
-                    self._llm.add_tool_output(call.call_id, DECLINED_TOOL_OUTPUT)
-                    return
+            await self._run_commands(call.call_id, call.params.commands)
+            return
 
-        if isinstance(call.params, RunCommandParams):
-            await self._nudge_prompt()
-        else:
-            # The LLM is driving the terminal itself now; a later
-            # newline would land inside whatever it is operating.
-            self._nudge_pending = False
+        await self._run_send_keys(call.call_id, call.params)
 
-        mark = self._screen.mark()
+    async def _run_commands(self, call_id: str, commands: list[str]) -> None:
+        """Have the commands approved, then type them one by one."""
+        error = check_commands(commands)
+        if error is not None:
+            self._llm.add_tool_output(call_id, f"Error: {error}")
+            return
 
-        if isinstance(call.params, RunCommandParams):
-            # Show the echoed command in gray, like expecto's own status
-            # messages; the relay pump resets right after the echoed Enter
-            # (first relayed newline), or flush_sgr_reset() below when no
-            # newline arrives before settle / interrupt.
-            write_all(self._stdout_fd, sgr().encode())
-            self._relay.arm_sgr_reset_at_newline()
-            units = [char.encode() for char in call.params.command] + [b"\n"]
-        else:
-            try:
-                units = parse_key_units(call.params.keys)
-            except ValueError as exc:
-                self._llm.add_tool_output(call.call_id, f"Error: {exc}")
-                return
-
-        typed = False
+        total = len(commands)
         try:
-            await self._type_to_pty(units)
-            typed = True
+            decision = await self._safeguard.approve(commands)
+            if decision is Decision.RUN and not self._nudge_pending:
+                # Only the user's screen moves to a new line. A newline for
+                # the child, as in _nudge_prompt, could confirm something:
+                # it may be waiting at a prompt such as "[confirm]". The
+                # column has to stay the child's, because a shell redraws
+                # its command line relative to it.
+                col = self._screen.get_cursor_col()
+                move = f"\x1b[{col}C" if col else ""
+                write_all(self._stdout_fd, f"\r\n{move}".encode())
+            if decision is not Decision.DECLINE:
+                await self._nudge_prompt()
+        except asyncio.CancelledError:
+            self._judge.record_commands(
+                f"interrupted by the user after 0 of {total}",
+            )
+            self._llm.add_tool_output(call_id, INTERRUPTED_TOOL_OUTPUT)
+            raise
+        if decision is Decision.DECLINE:
+            self._declines += 1
+            self._judge.record_commands("declined by the user")
+            self._llm.add_tool_output(call_id, DECLINED_TOOL_OUTPUT)
+            return
+        self._declines = 0
+
+        outputs: list[str] = []
+        mark = self._screen.mark()
+        count = 0
+        reason: str | None = None
+        settled = True
+        self._typed = True
+        try:
+            for count, command in enumerate(commands, start=1):
+                mark = self._screen.mark()
+                settled = await self._type_command(command)
+                output = self._screen.get_text_since(mark)
+                outputs.append(output)
+                reason = (
+                    stop_reason(output, self._screen.get_cursor_line())
+                    if settled
+                    else "output did not settle"
+                )
+                if reason is not None:
+                    break
+        except asyncio.CancelledError:
+            outputs.append(self._screen.get_text_since(mark))
+            status = f"interrupted by the user after {count} of {total}"
+            self._judge.record_commands(status)
+            self._llm.add_tool_output(
+                call_id,
+                self._command_result(outputs, status)
+                + "\n[Note] Ctrl-C was sent to the terminal.",
+            )
+            raise
+
+        status = "all typed" if count == total else f"stopped after {count} of {total}"
+        if reason is not None:
+            status += f", {reason}"
+        self._judge.record_commands(status)
+        result = self._command_result(outputs, status)
+        if not settled:
+            result += self._unsettled_note()
+        self._llm.add_tool_output(call_id, result)
+
+    async def _type_command(self, command: str) -> bool:
+        """Type one command and Enter. Returns whether the output settled.
+
+        The echo is shown in expecto's color; the relay resets it right
+        after the echoed Enter, or flush_sgr_reset() does when no newline
+        arrives before settle / interrupt."""
+        write_all(self._stdout_fd, sgr().encode())
+        self._relay.arm_sgr_reset_at_newline()
+        try:
+            await self._type_to_pty([char.encode() for char in command] + [b"\n"])
             # Settle is measured from the last typed key, so typing time
             # does not count toward threshold_ms.
+            result = await self._relay.wait_settle(
+                self._settle_ms, self._threshold_ms,
+            )
+        finally:
+            self._relay.flush_sgr_reset()
+        return result != SettleResult.THRESHOLD
+
+    async def _run_send_keys(self, call_id: str, params: SendKeysParams) -> None:
+        # The LLM is driving the terminal itself now; a later newline
+        # would land inside whatever it is operating.
+        self._nudge_pending = False
+        try:
+            units = parse_key_units(params.keys)
+        except ValueError as exc:
+            self._llm.add_tool_output(call_id, f"Error: {exc}")
+            return
+
+        self._judge.record_send_keys(params.keys)
+        self._typed = True
+        try:
+            await self._type_to_pty(units)
             settle_result = await self._relay.wait_settle(
                 self._settle_ms, self._threshold_ms,
             )
         except asyncio.CancelledError:
-            # Answer the call with whatever arrived so far. Keys typed
-            # before the interrupt stay where they landed.
-            note = (
-                "\n[Note] The task was interrupted by the user; the command "
-                "may still be running."
-                if typed
-                else "\n[Note] The task was interrupted by the user while "
-                "typing; the keys typed so far remain on the terminal."
-            )
             self._llm.add_tool_output(
-                call.call_id,
-                self._tool_screen_output(call.params, mark) + note,
+                call_id,
+                self._screen_result()
+                + "\n[Note] The task was interrupted by the user. "
+                "Ctrl-C was sent to the terminal.",
             )
             raise
-        finally:
-            self._relay.flush_sgr_reset()
 
-        output_text = self._tool_screen_output(call.params, mark)
+        result = self._screen_result()
         if settle_result == SettleResult.THRESHOLD:
-            threshold_s = self._threshold_ms / 1000
-            output_text += (
-                f"\n[Note] Output did not settle within {threshold_s:g}s. "
-                "The command may still be running."
-            )
-        self._llm.add_tool_output(call.call_id, output_text)
+            result += self._unsettled_note()
+        self._llm.add_tool_output(call_id, result)
+
+    def _unsettled_note(self) -> str:
+        return (
+            f"\n[Note] Output did not settle within {self._threshold_ms / 1000:g}s. "
+            "The command may still be running."
+        )
 
     async def _type_to_pty(self, units: list[bytes]) -> None:
         """Write a tool call's characters/keys to the pty. With a
@@ -479,35 +568,30 @@ class Executor:
                 await asyncio.sleep(delay)
             self._write_to_pty(unit)
 
-    def _tool_screen_output(
-        self, params: RunCommandParams | SendKeysParams, mark: ScreenMark,
-    ) -> str:
-        """The screen part of a run_command / send_keys tool result.
-
-        run_command reports the new output the command produced;
-        send_keys reports the visible screen plus the cursor, since keys
-        usually drive a stateful screen (an editor, a pager, a prompt)
-        where position matters more than a diff.
-
-        Either text is cut to tool_output_max_chars, keeping its beginning
-        and end, with a note saying so."""
-        if isinstance(params, RunCommandParams):
-            text = self._screen.get_text_since(mark)
-            shown = _truncate_middle(text, self._tool_output_max_chars)
-            output = f"## Terminal Output\n```\n{shown}\n```"
-            hint = COMMAND_TRUNCATION_HINT
-        else:
-            text = self._screen.get_visible_text()
-            shown = _truncate_middle(text, self._tool_output_max_chars)
-            row, col = self._screen.get_cursor()
-            output = (
-                f"## Terminal Screen\n```\n{shown}\n```\n"
-                f"[Cursor] row {row + 1}, column {col + 1}"
-            )
-            hint = ""
+    def _command_result(self, outputs: list[str], status: str) -> str:
+        """The run_command tool result: the new output the commands
+        produced and how far they ran."""
+        text = _join_outputs(outputs)
+        shown = _truncate_middle(text, self._tool_output_max_chars)
+        result = f"## Terminal Output\n```\n{shown}\n```\n[Commands] {status}"
         if shown != text:
-            output += _truncation_note(text, hint)
-        return output
+            result += _truncation_note(text, COMMAND_TRUNCATION_HINT)
+        return result
+
+    def _screen_result(self) -> str:
+        """The send_keys tool result: the visible screen plus the cursor,
+        since keys usually drive a stateful screen (an editor, a pager, a
+        prompt) where position matters more than a diff."""
+        text = self._screen.get_visible_text()
+        shown = _truncate_middle(text, self._tool_output_max_chars)
+        row, col = self._screen.get_cursor()
+        result = (
+            f"## Terminal Screen\n```\n{shown}\n```\n"
+            f"[Cursor] row {row + 1}, column {col + 1}"
+        )
+        if shown != text:
+            result += _truncation_note(text)
+        return result
 
     def _run_load_skill(self, call_id: str, params: LoadSkillParams) -> None:
         """Hand the LLM one of the user's skills, or a file bundled with
@@ -554,6 +638,7 @@ class Executor:
             )
             return
 
+        self._judge.record_mcp_call(params.name, params.arguments)
         self._write_gray(f"\r\n[expecto: mcp {_mcp_label(params.name)}]\r\n")
         try:
             output = await self._thinking(
@@ -566,30 +651,6 @@ class Executor:
         if shown != output:
             shown += _truncation_note(output, MCP_TRUNCATION_HINT)
         self._llm.add_tool_output(call_id, shown)
-
-    async def _confirm_command(self, command: str, risk: str, detail: str) -> bool:
-        """Ask the user whether to run a command that hit the confirm level."""
-        return await self._prompt_yes_no(
-            f"{risk} command ({detail}): {command} — run?",
-        )
-
-    async def _prompt_yes_no(self, message: str) -> bool:
-        """Show a y/n prompt and wait for the answer. The relay pump keeps
-        relaying pty output meanwhile, so the screen stays live. Ctrl-C and
-        Esc answer "no" here (they do not cancel the execution task); a
-        session that goes away entirely arrives as cancellation instead."""
-        write_all(
-            self._stdout_fd,
-            f"\r\n{sgr()}[expecto: {message} (y/n)] \x1b[0m".encode(),
-        )
-        key = await self._relay.wait_key(
-            frozenset({0x79, 0x59, 0x6E, 0x4E, 0x1B, 0x03}),  # y Y n N Esc Ctrl-C
-        )
-        if key in (0x79, 0x59):
-            write_all(self._stdout_fd, b"y\r\n")
-            return True
-        write_all(self._stdout_fd, b"n\r\n")
-        return False
 
     def _show_end(self, label: str) -> None:
         self._write_gray(f"[expecto: {label}]")
@@ -606,22 +667,3 @@ class Executor:
             self._stdout_fd,
             f"{sgr()}{text}\x1b[0m".encode(),
         )
-
-    def _effective_risk(self, params: RunCommandParams) -> tuple[RiskLevel, str | None]:
-        """The command's risk after the deterministic backstop.
-
-        A pattern match escalates to destructive regardless of the LLM's
-        own classification; it never de-escalates."""
-        matched: str | None = None
-        if self._dangerous_matcher is not None:
-            matched = self._dangerous_matcher.match(params.command)
-        if matched is not None:
-            return "destructive", matched
-        return params.risk, None
-
-    def _needs_confirmation(self, risk: RiskLevel) -> bool:
-        if self._confirm_level == "none":
-            return False
-        if self._confirm_level == "mutating":
-            return risk in ("mutating", "destructive")
-        return risk == "destructive"

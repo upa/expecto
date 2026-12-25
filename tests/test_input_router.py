@@ -227,7 +227,7 @@ class TestTerminalResponseForwarding:
     def _executing_router(
         self,
         forwarded: list[bytes],
-        received: list[int],
+        received: list[bytes],
     ) -> InputRouter:
         router = InputRouter(
             write_to_pty=forwarded.append,
@@ -242,7 +242,7 @@ class TestTerminalResponseForwarding:
 
     def test_response_forwarded_while_executing(self) -> None:
         forwarded: list[bytes] = []
-        received: list[int] = []
+        received: list[bytes] = []
         router = self._executing_router(forwarded, received)
         router.handle(b"\x1b[24;80R")
         assert forwarded == [b"\x1b[24;80R"]
@@ -250,7 +250,7 @@ class TestTerminalResponseForwarding:
 
     def test_osc_reply_forwarded_while_executing(self) -> None:
         forwarded: list[bytes] = []
-        received: list[int] = []
+        received: list[bytes] = []
         router = self._executing_router(forwarded, received)
         router.handle(b"\x1b]11;rgb:1414/1414/1414\x1b\\")
         assert forwarded == [b"\x1b]11;rgb:1414/1414/1414\x1b\\"]
@@ -258,26 +258,26 @@ class TestTerminalResponseForwarding:
 
     def test_ordinary_keys_still_reach_handler(self) -> None:
         forwarded: list[bytes] = []
-        received: list[int] = []
+        received: list[bytes] = []
         router = self._executing_router(forwarded, received)
         router.handle(b"\x1b[?0u" + b"y")
         assert forwarded == [b"\x1b[?0u"]
-        assert received == [0x79]
+        assert received == [b"y"]
 
     def test_arrow_key_replayed_to_handler(self) -> None:
         forwarded: list[bytes] = []
-        received: list[int] = []
+        received: list[bytes] = []
         router = self._executing_router(forwarded, received)
         router.handle(b"\x1b[A")
         assert forwarded == []
-        assert received == [0x1B, ord("["), ord("A")]
+        assert received == [b"\x1b[A"]
 
     def test_ctrl_c_inside_partial_sequence_replayed(self) -> None:
         forwarded: list[bytes] = []
-        received: list[int] = []
+        received: list[bytes] = []
         router = self._executing_router(forwarded, received)
         router.handle(b"\x1b[1;\x03")
-        assert 0x03 in received
+        assert received == [b"\x1b[1;\x03"]
 
     def test_response_forwarded_during_query(self) -> None:
         forwarded: list[bytes] = []
@@ -309,7 +309,7 @@ class TestTerminalResponseForwarding:
 
     def test_split_response_across_chunks_forwarded(self) -> None:
         forwarded: list[bytes] = []
-        received: list[int] = []
+        received: list[bytes] = []
         router = self._executing_router(forwarded, received)
         router.handle(b"\x1b]11;rgb:14")
         assert forwarded == []
@@ -319,7 +319,7 @@ class TestTerminalResponseForwarding:
 
     def test_pending_flushed_on_set_passthrough(self) -> None:
         forwarded: list[bytes] = []
-        received: list[int] = []
+        received: list[bytes] = []
         router = self._executing_router(forwarded, received)
         router.handle(b"\x1b]11;rg")  # split reply, still pending
         router.set_passthrough()
@@ -328,7 +328,7 @@ class TestTerminalResponseForwarding:
 
 class TestExecuting:
     def test_bytes_forwarded_to_executing_handler(self) -> None:
-        received: list[int] = []
+        received: list[bytes] = []
         router = InputRouter(
             write_to_pty=lambda d: None,
             on_query_submit=lambda q: None,
@@ -339,7 +339,7 @@ class TestExecuting:
         router.handle(bytes([0x0D]))
         assert router.state == State.EXECUTING
         router.handle(b"y\x03")
-        assert received == [0x79, 0x03]
+        assert received == [b"y\x03"]
 
     def test_bytes_discarded_without_handler(self) -> None:
         router = InputRouter(
@@ -443,14 +443,14 @@ class TestModifiedKeyEncodings:
         assert b"".join(forwarded) == data
 
     def test_encoded_ctrl_c_interrupts_an_execution(self) -> None:
-        received: list[int] = []
+        received: list[bytes] = []
         router = self._router([])
         router.set_executing_input_handler(received.append)
         router.handle(bytes([0x1F]))
         router.handle(bytes([0x0D]))
         assert router.state == State.EXECUTING
         router.handle(b"\x1b[27;5;99~")
-        assert received == [0x03]
+        assert received == [b"\x03"]
 
     def test_encoded_ctrl_c_cancels_query_mode(self) -> None:
         cancelled: list[bool] = []
@@ -691,9 +691,9 @@ class TestQueryLineEditing:
         assert submitted == ["df -h"]
 
     def test_arrow_while_executing_still_reaches_handler(self) -> None:
-        received: list[int] = []
+        received: list[bytes] = []
         router = self._query_router()
         router.set_executing_input_handler(received.append)
         router.handle(bytes([0x0D]))
         router.handle(b"\x1b[D")
-        assert received == [0x1B, ord("["), ord("D")]
+        assert received == [b"\x1b[D"]

@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, cast
 
 import openai
 from openai.types.chat import (
@@ -16,6 +15,7 @@ from openai.types.chat import (
 from pydantic import BaseModel, ValidationError
 
 from expecto.config import CHARS_PER_TOKEN
+from expecto.jsonl_log import append_entry
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -35,8 +35,8 @@ such as a router or switch) to achieve the user's goal.
 - You assist with a sequence of tasks in one terminal session. Each new \
 goal message may include the terminal output produced since the previous \
 task (e.g. commands the user ran by hand).
-- Use the run_command tool to execute a command in the terminal. It returns \
-the terminal screen content after the output settles.
+- Use the run_command tool to execute commands in the terminal, in order. It \
+returns the new terminal output and how many of the commands were typed.
 - Use the send_keys tool to type raw keystrokes into the terminal: plain \
 text plus special keys in angle-bracket notation (<CR>, <Esc>, <Tab>, \
 <Up>, <C-c>, ...). Use it to interrupt a long-running command (<C-c>), \
@@ -51,14 +51,9 @@ program: an editor (vim, emacs, nano), a shell, or a prompt. A line break \
 in the keys string is also typed as Enter. Backslash escapes such as \
 "\\n" are NOT interpreted: they are typed as a backslash and a letter.
 - Call one tool at a time: review each result before deciding the next action.
-- Classify every run_command call's risk on the target system: "read_only" \
-(no state change: show/get/list/ping etc.), "mutating" (changes state but \
-recoverable and limited in scope: file creation, candidate config edits, \
-service restarts), or "destructive" (irreversible or high blast radius: \
-data deletion, device reload/erase/format, changes that may cut your own \
-connectivity). Give a short risk_reason. Destructive commands are shown to \
-the user for confirmation before execution; classify honestly and never \
-understate the risk.
+- Commands are reviewed before they run, and the user may decline them. \
+When that happens, do not send the same commands again: take a different \
+approach, or stop and explain.
 - If you are not sure what environment the CLI is running on (which OS, or \
 which router/switch product, etc.), first run a command that reveals it \
 (e.g. `uname` on a Unix system, `show version` on a network device).
@@ -80,8 +75,7 @@ AGENTS_MD_SECTION = """
 The following instructions come from the user's AGENTS.md. Follow them in \
 addition to the rules above — they carry site-specific knowledge such as \
 hosts, device conventions, preferred commands, or output style. They do not \
-override the tool protocol or the risk classification and confirmation \
-rules above.
+override the tool protocol above.
 
 """
 
@@ -166,13 +160,8 @@ class HandoffSummary(BaseModel):
     notes: str
 
 
-RiskLevel = Literal["read_only", "mutating", "destructive"]
-
-
 class RunCommandParams(BaseModel):
-    command: str
-    risk: RiskLevel = "read_only"
-    risk_reason: str = ""
+    commands: list[str]
 
 
 class SendKeysParams(BaseModel):
@@ -225,35 +214,35 @@ TOOLS: list[ChatCompletionFunctionToolParam] = [
         "function": {
             "name": "run_command",
             "description": (
-                "Execute a command in the user's terminal (the command followed by "
-                "Enter is written to the terminal), wait until the output settles, "
-                "and return the terminal screen text."
+                "Execute commands in the user's terminal, one by one in order. "
+                "Each is typed followed by Enter, and the next one is typed "
+                "after the output settles. Returns the new terminal output and "
+                "how far the commands ran. The remaining commands are not typed "
+                "if a command appears to fail or to wait for input. The commands "
+                "are reviewed as a whole before any of them runs, and the user "
+                "may decline them."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "command": {
-                        "type": "string",
-                        "description": "The command to execute, in the syntax of the target system.",
-                    },
-                    "risk": {
-                        "type": "string",
-                        "enum": ["read_only", "mutating", "destructive"],
+                    "commands": {
+                        "type": "array",
+                        "items": {"type": "string"},
                         "description": (
-                            "Risk classification of this command on the target "
-                            "system: read_only = no state change; mutating = "
-                            "changes state but recoverable and limited in scope; "
-                            "destructive = irreversible or high blast radius "
-                            "(data deletion, device reload/erase, changes that "
-                            "may cut connectivity)."
+                            "The commands, in the syntax of the target system. "
+                            "Each item is one complete command line including "
+                            'its arguments, e.g. ["ls -l /tmp", "df -h"]. '
+                            "Group commands that form one change. Put a command "
+                            "that moves to another target, such as ssh, last. "
+                            "Put a command that makes a change permanent (such "
+                            "as commit) in a separate call, after the result of "
+                            "the change can be reviewed. In a shell, join "
+                            "commands that depend on each other with &&. Control "
+                            "characters other than line feeds are rejected."
                         ),
                     },
-                    "risk_reason": {
-                        "type": "string",
-                        "description": "Short justification for the risk classification.",
-                    },
                 },
-                "required": ["command", "risk", "risk_reason"],
+                "required": ["commands"],
                 "additionalProperties": False,
             },
             "strict": True,
@@ -437,13 +426,19 @@ class LLMClient:
         self._logged_messages: int = 0
         self._compact_task: asyncio.Task[None] | None = None
         self._pending_summary: HandoffSummary | None = None
+        self._on_compact: Callable[[], None] | None = None
 
-    def _log(self, entry: dict[str, Any]) -> None:
-        if self._log_file is None:
-            return
-        entry["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-        with open(self._log_file, "a") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    @property
+    def api_client(self) -> openai.AsyncOpenAI:
+        """The connection to the backend, for other conversations."""
+        return self._client
+
+    def set_on_compact(self, callback: Callable[[], None]) -> None:
+        """Set what to call when the history has been compacted."""
+        self._on_compact = callback
+
+    def _log(self, entry: dict[str, object]) -> None:
+        append_entry(self._log_file, entry)
 
     def set_mcp_tools(self, tools: list[ChatCompletionFunctionToolParam]) -> None:
         """Publish the connected MCP servers' tools to the LLM.
@@ -735,4 +730,6 @@ class LLMClient:
         self._last_prompt_tokens = 0
         self._logged_messages = 0
         self._log({"type": "compact_response", "response": parsed.model_dump()})
+        if self._on_compact is not None:
+            self._on_compact()
         return parsed

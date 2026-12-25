@@ -10,7 +10,7 @@ from expecto.style import DEFAULT_COLOR, parse_color
 
 ReasoningEffortLevel = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
-ConfirmLevel = Literal["destructive", "mutating", "none"]
+ConfirmLevel = Literal["mutating", "unknown", "destructive", "never"]
 
 MCPServerType = Literal["stdio", "sse", "streamable-http"]
 
@@ -18,7 +18,7 @@ REASONING_EFFORT_LEVELS: tuple[str, ...] = (
     "none", "minimal", "low", "medium", "high", "xhigh", "max",
 )
 
-CONFIRM_LEVELS: tuple[str, ...] = ("destructive", "mutating", "none")
+CONFIRM_LEVELS: tuple[str, ...] = ("mutating", "unknown", "destructive", "never")
 
 MCP_SERVER_TYPES: tuple[str, ...] = ("stdio", "sse", "streamable-http")
 
@@ -52,6 +52,10 @@ def default_env_file(base: str | None = None) -> str:
 
 def default_dangerous_patterns_file(base: str | None = None) -> str:
     return os.path.join(config_dir(base), "dangerous_patterns.txt")
+
+
+def default_allowed_commands_file(base: str | None = None) -> str:
+    return os.path.join(config_dir(base), "allowed_commands.txt")
 
 
 def default_agents_md_file(base: str | None = None) -> str:
@@ -128,6 +132,14 @@ class _Table:
             self._warn(key, f"expected a string, got {value!r}; using the default")
             return None
         return value or None
+
+    def take_empty(self, key: str) -> bool:
+        """Consume a key set to "", for the keys where that differs from
+        an absent one."""
+        if self._data.get(key) != "":
+            return False
+        self._data.pop(key)
+        return True
 
     def take_int(
         self, key: str, minimum: int = 1, maximum: int | None = None,
@@ -341,8 +353,14 @@ class ExpectoConfig:
     # ms between the characters/keys of a tool call typed into the pty;
     # 0 types them one by one without waiting, negative types at once.
     llm_input_char_interval: float = 10.0
-    confirm_level: ConfirmLevel = "destructive"
+    confirm_level: ConfirmLevel = "unknown"
+    # How long commands below confirm_level are shown before they run.
+    confirm_delay_ms: int = 10000
+    judge_model: str | None = None  # None: same as model
+    judge_reasoning_effort: ReasoningEffortLevel | None = "none"
+    judge_timeout_ms: int = 10000
     dangerous_patterns_file: str = ""
+    allowed_commands_file: str = ""
     agents_md_file: str = ""
     skills_dir: str = ""
     mcp_servers: list[MCPServerConfig] = field(default_factory=list)
@@ -366,6 +384,7 @@ class ExpectoConfig:
             shell=os.environ.get("SHELL", "/bin/bash"),
             openai_api_key=os.environ.get("OPENAI_API_KEY", ""),
             dangerous_patterns_file=default_dangerous_patterns_file(config_dir),
+            allowed_commands_file=default_allowed_commands_file(config_dir),
             agents_md_file=default_agents_md_file(config_dir),
             skills_dir=default_skills_dir(config_dir),
         )
@@ -429,6 +448,8 @@ def _apply_toml(
             warnings.append(f"{path}: query_color: {exc}; using the default")
     if (confirm := table.take_choice("confirm_level", CONFIRM_LEVELS)) is not None:
         config.confirm_level = cast("ConfirmLevel", confirm)
+    if (v := table.take_int("confirm_delay_ms", minimum=0)) is not None:
+        config.confirm_delay_ms = v
     if (v := table.take_int("scrollback_lines")) is not None:
         config.scrollback_lines = v
     if (v := table.take_int("settle_ms")) is not None:
@@ -454,6 +475,16 @@ def _apply_toml(
         config.openai_base_url = base_url
     if (effort := table.take_choice("reasoning_effort", REASONING_EFFORT_LEVELS)) is not None:
         config.openai_reasoning_effort = cast("ReasoningEffortLevel", effort)
+    if (judge_model := table.take_str("judge_model")) is not None:
+        config.judge_model = judge_model
+    if table.take_empty("judge_reasoning_effort"):
+        config.judge_reasoning_effort = None
+    elif (
+        effort := table.take_choice("judge_reasoning_effort", REASONING_EFFORT_LEVELS)
+    ) is not None:
+        config.judge_reasoning_effort = cast("ReasoningEffortLevel", effort)
+    if (v := table.take_int("judge_timeout_ms")) is not None:
+        config.judge_timeout_ms = v
     if (v := table.take_int("model_context_window")) is not None:
         config.model_context_window = v
     if (v := table.take_int("compact_thresh_percent", maximum=100)) is not None:

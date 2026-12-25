@@ -6,16 +6,19 @@ import sys
 
 from dotenv import load_dotenv
 
-from expecto.config import ExpectoConfig, default_env_file
+from expecto.approvals import ApprovalStore
+from expecto.config import CONFIRM_LEVELS, ExpectoConfig, default_env_file
 from expecto.dangerous import DangerousCommandMatcher
 from expecto.executor import Executor
 from expecto.fdio import write_all
 from expecto.input_router import InputRouter
 from expecto.io_relay import IORelay
+from expecto.judge import Judge
 from expecto.llm_client import LLMClient, load_agents_md
 from expecto.mcp_client import MCPManager
 from expecto.pty_manager import NESTING_ENV_VAR, PTYManager
 from expecto.query_ui import QueryModeUI
+from expecto.safeguard import Safeguard
 from expecto.screen_buffer import ScreenBuffer
 from expecto.skills import load_skills
 from expecto.style import set_color, set_query_color, sgr
@@ -82,10 +85,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--confirm-level",
-        choices=["destructive", "mutating", "none"],
+        choices=CONFIRM_LEVELS,
         default=None,
-        help="Minimum command risk that requires user confirmation "
-        "(default: destructive)",
+        help="Lowest risk level at which commands need the user's approval; "
+        "never turns off the review of commands (default: unknown)",
     )
     parser.add_argument(
         "-a",
@@ -231,6 +234,9 @@ def main(argv: list[str] | None = None) -> None:
         skills=skills,
     )
 
+    judge = Judge(config, llm_client.api_client)
+    llm_client.set_on_compact(judge.reset)
+
     dangerous_matcher, pattern_errors = DangerousCommandMatcher.load(
         config.dangerous_patterns_file or None,
     )
@@ -270,16 +276,27 @@ def main(argv: list[str] | None = None) -> None:
         log_file=raw_io_log_fh,
     )
 
+    safeguard = Safeguard(
+        judge=judge,
+        screen_buffer=screen_buffer,
+        relay=relay,
+        stdout_fd=stdout_fd,
+        approvals=ApprovalStore(config.allowed_commands_file),
+        confirm_level=config.confirm_level,
+        confirm_delay_ms=config.confirm_delay_ms,
+        dangerous_matcher=dangerous_matcher,
+    )
+
     executor = Executor(
         llm_client=llm_client,
         screen_buffer=screen_buffer,
         write_to_pty=write_to_pty,
         stdout_fd=stdout_fd,
         relay=relay,
+        safeguard=safeguard,
+        judge=judge,
         settle_ms=config.settle_ms,
         threshold_ms=config.threshold_ms,
-        confirm_level=config.confirm_level,
-        dangerous_matcher=dangerous_matcher,
         new_output_max_chars=config.new_output_max_chars,
         mcp=mcp_manager,
         skills=skills,

@@ -41,18 +41,14 @@ expecto refuses nested sessions because the outer expecto would capture the hotk
 
 ## 5. Safety
 
-The real safeguard is that the user sees every command and its output and can press Ctrl-C at any time. Sandboxing cannot reach a remote target, so the only other means is a gate before execution, which lowers risk without guaranteeing anything (`Execution.md`).
+The real safeguard is that the user sees every command and its output and can press Ctrl-C at any time. Sandboxing cannot reach a remote target, so the only other means is a review before execution, which lowers risk without guaranteeing anything (`Execution.md`).
 
 Passwords typed without echo do not appear on the screen, so they do not reach the LLM, but the `--raw-io-log-file` log records all input.
 
 ### Open issues: human oversight
 
-- A command runs as soon as it is typed, and expecto shows the LLM's risk level and reason only for commands that need confirmation. For all other commands, the user has neither the information nor the time to stop them.
-- Both the risk level and the reason come from the LLM, which terminal text can manipulate through prompt injection. Built-in patterns catch only catastrophic commands, and nothing limits a session to read-only operations.
-- `send_keys` is not gated at all, although it can run any shell command.
-- A command whose risk level the LLM omits counts as `read_only`, the least strict level.
-- Ctrl-C stops the LLM but not a command that is already running.
-- Holding back the final Enter does not always prevent execution. Each line of a multi-line command runs when its line break is typed, and in a full-screen program every key takes effect at once.
+- `send_keys` is not reviewed at all, although it can run any shell command. Holding back Enter would not be enough: in a full-screen program every key takes effect at once.
+- The review of `run_command` depends on an LLM, and terminal text can still steer which commands reach it. Nothing limits a session to read-only operations.
 - Asking too often teaches the user to approve without reading.
 
 ### Open issues: secrets
@@ -71,7 +67,7 @@ Passwords typed without echo do not appear on the screen, so they do not reach t
 
 ## 7. TODO
 
-- Resolve the open safety issues (§5). `Execution.md` §9 holds the design for `run_command`.
+- Resolve the open safety issues (§5).
 - Refine the system prompt.
 - Add a token or cost budget per execution.
 - Compact by thinning only old tool results.

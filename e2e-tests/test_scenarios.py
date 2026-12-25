@@ -7,7 +7,7 @@ show — compaction, and how a declined command was recorded.
 To stay reliable with a small local model, queries always name the
 run_command tool explicitly, and the destructive scenario uses a
 harmless `echo` escalated by a test-supplied dangerous pattern — the
-deterministic backstop, not the model's own risk classification.
+deterministic backstop, not the judge's classification.
 """
 from __future__ import annotations
 
@@ -22,6 +22,9 @@ from conftest import QUERY_PROMPT, ExpectoSession, MakeExpecto
 # One LLM step takes a few seconds on CPU with the 0.6B model; 90s is
 # already generous, and it bounds how long a failing test can hang.
 LLM_TIMEOUT = 90.0
+
+# Longer than expecto ignores keys after a confirmation appears.
+KEY_GUARD = 0.5
 
 
 def _final_response_logged(entry: dict[str, object]) -> bool:
@@ -59,7 +62,7 @@ class TestCancelDuringLLMStep:
         session = expecto_session
         session.wait_prompt()
         session.enter_query("Use the run_command tool to run: echo NEVER_RUN_MARKER")
-        session.expect(b"[thinking...]", timeout=60)
+        session.expect("⠋".encode(), timeout=60)
         session.send(b"\x03")  # Ctrl-C
         session.expect(b"[expecto: interrupted]", timeout=60)
 
@@ -80,7 +83,9 @@ class TestDestructiveConfirmation:
     def _make(self, make_expecto: MakeExpecto, tmp_path: Path) -> ExpectoSession:
         patterns = tmp_path / "patterns.txt"
         patterns.write_text("E2E_DANGER\n")
-        return make_expecto(f'dangerous_patterns_file = "{patterns}"\n')
+        return make_expecto(
+            f'dangerous_patterns_file = "{patterns}"\nconfirm_level = "unknown"\n',
+        )
 
     def test_answer_y_runs_the_command(
         self, make_expecto: MakeExpecto, tmp_path: Path,
@@ -88,7 +93,8 @@ class TestDestructiveConfirmation:
         session = self._make(make_expecto, tmp_path)
         session.wait_prompt()
         session.enter_query(self.QUERY)
-        session.expect(b"destructive command", timeout=LLM_TIMEOUT)
+        session.expect(b"[y/N", timeout=LLM_TIMEOUT)
+        session.drain(KEY_GUARD)
         start = session.cursor()
         session.send(b"y")
         # The command's output line proves it actually ran.
@@ -100,21 +106,26 @@ class TestDestructiveConfirmation:
         session = self._make(make_expecto, tmp_path)
         session.wait_prompt()
         session.enter_query(self.QUERY)
-        session.expect(b"destructive command", timeout=LLM_TIMEOUT)
+        session.expect(b"[y/N", timeout=LLM_TIMEOUT)
+        session.drain(KEY_GUARD)
         session.send(b"n")
 
         # The decline is fed back to the LLM, which may try the same
         # command again — keep answering "n" until it gives up with a
-        # final response.
+        # final response or expecto ends the execution.
         answered = 1
         deadline = time.time() + LLM_TIMEOUT
-        while not any(_final_response_logged(e) for e in session.read_log()):
+        while not (
+            b"[expecto: stopped: declined" in session.output
+            or any(_final_response_logged(e) for e in session.read_log())
+        ):
             assert time.time() < deadline, (
                 f"no final response after declining; output:\n"
                 f"{bytes(session.output)!r}"
             )
-            prompts = session.output.count(b"run? (y/n)")
+            prompts = session.output.count(b"[y/N")
             if prompts > answered:
+                session.drain(KEY_GUARD)
                 session.send(b"n")
                 answered += 1
             session.drain(0.2)
@@ -181,7 +192,7 @@ class TestSendKeys:
         """Input the user typed but did not submit is submitted by the
         prompt nudge, error and all — the accepted cost of not clearing
         the line first — and the query runs regardless."""
-        session = make_expecto('confirm_level = "none"\n')
+        session = make_expecto()
         session.wait_prompt()
         # A misspelled command, Enter deliberately not pressed.
         session.send(b"ehco BAD_PENDING")
@@ -206,7 +217,7 @@ class TestMultibyte:
         still be the text the terminal showed, not replacement
         characters. Asserted on the log: the screen is where the bytes
         come from, the request is where the damage would show."""
-        session = make_expecto('confirm_level = "none"\n')
+        session = make_expecto()
         session.wait_prompt()
 
         # ~9 KB of UTF-8, so read boundaries land inside characters.
@@ -238,7 +249,7 @@ class TestMultibyte:
     ) -> None:
         """The LLM types non-ASCII text into a running program with
         send_keys, and the bytes arrive as UTF-8."""
-        session = make_expecto('confirm_level = "none"\n')
+        session = make_expecto()
         session.wait_prompt()
         # cat echoes whatever is typed, so what the keys produced is
         # visible on the terminal without involving an editor.
@@ -362,14 +373,10 @@ class TestSkills:
             "name: e2e-skill\n"
             "description: How to print the e2e skill marker.\n"
             "---\n"
-            "You must now use the run_command tool to run: "
-            "echo SKILL_MARKER_777\n",
+            "You must now call the run_command tool with this one command "
+            "line: `echo SKILL_MARKER_777`\n",
         )
-        # confirm_level = none: the tiny model over-classifies harmless
-        # commands as destructive (the dangerous gate has its own tests).
-        session = make_expecto(
-            f'skills_dir = "{tmp_path / "skills"}"\nconfirm_level = "none"\n',
-        )
+        session = make_expecto(f'skills_dir = "{tmp_path / "skills"}"\n')
         session.wait_prompt()
         session.enter_query(
             "Use the load_skill tool to load the skill named e2e-skill, "

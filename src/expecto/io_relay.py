@@ -46,7 +46,7 @@ class IORelay:
         self._pty_paused: bool = False
         self._sgr_reset_armed: bool = False
         self._exec_task: asyncio.Task[None] | None = None
-        self._key_request: tuple[frozenset[int], asyncio.Future[int]] | None = None
+        self._key_request: asyncio.Future[bytes] | None = None
 
         if input_router is not None:
             input_router.set_executing_input_handler(self._on_executing_input)
@@ -121,25 +121,24 @@ class IORelay:
 
     # --- input while an execution is running (used by Executor) ---
 
-    async def wait_key(self, accept: frozenset[int]) -> int:
-        """Wait for one of the accepted key bytes (y/n prompts). Other
-        bytes are discarded. Include 0x03 in accept when Ctrl-C should
-        answer the prompt instead of cancelling the execution task."""
-        fut: asyncio.Future[int] = asyncio.get_running_loop().create_future()
-        self._key_request = (accept, fut)
+    async def next_key(self) -> bytes:
+        """Wait for the next input other than Ctrl-C, as the bytes of one
+        read: a key press, or a longer sequence such as an arrow key, a
+        mouse report, or pasted text. Comparing it as a whole keeps a "y"
+        inside such a sequence from passing for the key."""
+        fut: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
+        self._key_request = fut
         try:
             return await fut
         finally:
             self._key_request = None
 
-    def _on_executing_input(self, byte: int) -> None:
-        if self._key_request is not None:
-            accept, fut = self._key_request
-            if byte in accept and not fut.done():
-                fut.set_result(byte)
-            return
-        if byte == 0x03 and self._exec_task is not None:
-            self._exec_task.cancel()
+    def _on_executing_input(self, data: bytes) -> None:
+        if 0x03 in data:
+            if self._exec_task is not None:
+                self._exec_task.cancel()
+        elif self._key_request is not None and not self._key_request.done():
+            self._key_request.set_result(data)
         # Other keys typed while an execution is running are discarded.
 
     # --- execution task management ---
@@ -154,11 +153,6 @@ class IORelay:
     def _on_execution_done(self, task: asyncio.Task[None]) -> None:
         self._exec_task = None
         self.flush_sgr_reset()
-        if self._key_request is not None:
-            _, fut = self._key_request
-            if not fut.done():
-                fut.cancel()
-            self._key_request = None
         if self._input_router is not None:
             self._input_router.set_passthrough()
         if task.cancelled():

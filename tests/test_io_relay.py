@@ -227,12 +227,13 @@ class TestExecutionTask:
         await _settle_pump()
         assert forwarded == [b"d"]
 
-    async def test_wait_key_resolves_on_accepted_byte(self, make_session: MakeSession) -> None:
-        answer: list[int] = []
+    async def test_next_key_returns_one_read_whole(self, make_session: MakeSession) -> None:
+        """A "y" inside a longer sequence must not look like the key."""
+        keys: list[bytes] = []
 
         async def fake_execution() -> None:
-            key = await session.relay.wait_key(frozenset({0x79, 0x6E}))
-            answer.append(key)
+            while True:
+                keys.append(await session.relay.next_key())
 
         def on_submit(query: str) -> None:
             session.relay.start_execution(fake_execution())
@@ -242,24 +243,18 @@ class TestExecutionTask:
 
         session.user_types(HOTKEY + ENTER)
         await _settle_pump()
-        session.user_types(b"x")  # not accepted: discarded
-        await _settle_pump()
-        assert answer == []
-        session.user_types(b"y")
-        await _settle_pump()
-        assert answer == [0x79]
+        for data in (b"y", b"\x1b[A", b"\x1by", b"\x1b[200~y\r\x1b[201~"):
+            session.user_types(data)
+            await _settle_pump()
+        assert keys == [b"y", b"\x1b[A", b"\x1by", b"\x1b[200~y\r\x1b[201~"]
 
-    async def test_terminal_response_does_not_answer_prompt(self, make_session: MakeSession) -> None:
-        """A terminal reply (containing ESC, which is in the accept set)
-        arriving during wait_key is forwarded to the pty instead of
-        answering the y/n prompt."""
-        answer: list[int] = []
+    async def test_terminal_response_is_not_a_key(self, make_session: MakeSession) -> None:
+        """A terminal reply arriving during next_key is forwarded to the
+        pty instead."""
+        keys: list[bytes] = []
 
         async def fake_execution() -> None:
-            key = await session.relay.wait_key(
-                frozenset({0x79, 0x6E, 0x1B, 0x03}),
-            )
-            answer.append(key)
+            keys.append(await session.relay.next_key())
 
         def on_submit(query: str) -> None:
             session.relay.start_execution(fake_execution())
@@ -276,20 +271,20 @@ class TestExecutionTask:
         await _settle_pump()
         session.user_types(b"\x1b]11;rgb:1414/1414/1414\x1b\\")
         await _settle_pump()
-        assert answer == []  # the reply's ESC did not answer the prompt
+        assert keys == []
         assert b"\x1b]11;rgb:1414/1414/1414\x1b\\" in forwarded
 
         session.user_types(b"y")
         await _settle_pump()
-        assert answer == [0x79]
+        assert keys == [b"y"]
 
-    async def test_ctrl_c_answers_prompt_instead_of_cancelling(self, make_session: MakeSession) -> None:
+    async def test_ctrl_c_cancels_while_waiting_for_a_key(self, make_session: MakeSession) -> None:
         outcome: list[str] = []
 
         async def fake_execution() -> None:
             try:
-                key = await session.relay.wait_key(frozenset({0x79, 0x03}))
-                outcome.append("answered" if key == 0x03 else "other")
+                await session.relay.next_key()
+                outcome.append("answered")
             except asyncio.CancelledError:
                 outcome.append("cancelled")
                 raise
@@ -304,7 +299,7 @@ class TestExecutionTask:
         await _settle_pump()
         session.user_types(b"\x03")
         await _settle_pump()
-        assert outcome == ["answered"]
+        assert outcome == ["cancelled"]
 
     async def test_execution_error_reported_and_state_restored(self, make_session: MakeSession) -> None:
         async def failing_execution() -> None:

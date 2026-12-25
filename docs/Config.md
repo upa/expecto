@@ -10,10 +10,11 @@
 ├── config.toml             # behavior
 ├── AGENTS.md               # user instructions for the system prompt
 ├── skills/                 # one directory per skill
-└── dangerous_patterns.txt  # extra patterns for the confirmation gate
+├── dangerous_patterns.txt  # extra patterns for the safeguard
+└── allowed_commands.txt    # commands allowed permanently
 ```
 
-expecto keeps secrets and behavior apart, so it warns about and ignores an API key in `config.toml`. It never writes to this directory.
+expecto keeps secrets and behavior apart, so it warns about and ignores an API key in `config.toml`. The only file it writes here is `allowed_commands.txt` (`Execution.md`).
 
 `--config-dir` moves the entire directory. expecto provides no environment variable for it and ignores `XDG_CONFIG_HOME`, so there is only one way to resolve a path.
 
@@ -24,6 +25,8 @@ expecto does not search for `.env` in the current directory, so it behaves the s
 ## 2. Precedence
 
 Precedence is built-in defaults < `config.toml` < CLI flags. An empty string means unset. When `base_url` or `reasoning_effort` is unset, expecto omits it from the request so the SDK or API default applies.
+
+`judge_reasoning_effort` is the exception: its default is `none`, because the user waits for the review of every command. An empty string omits it, for a model that rejects the parameter or that value.
 
 ## 3. Environment variables
 

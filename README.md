@@ -81,13 +81,17 @@ given by `--env`).
 model = "gpt-5.4"               # model name
 base_url = ""                   # API endpoint (default: OpenAI)
 reasoning_effort = ""           # none/minimal/low/medium/high/xhigh/max
+judge_model = ""                # model that reviews commands before they run (default: same as model)
+judge_reasoning_effort = "none" # same choices as reasoning_effort ("" = leave it to the model)
+judge_timeout_ms = 10000        # ask for your approval if a review takes longer than this
 
 # Behavior
 shell = ""                      # child command (default: $SHELL)
 hotkey = "ctrl-/"               # hotkey to enter query mode, "ctrl-<char>"
 color = ""                      # color of expecto's own text, "#rrggbb" (default: the terminal's gray)
 query_color = ""                # color of the query prompt and its input, "#rrggbb" (default: same as color)
-confirm_level = "destructive"   # risk level that asks y/n: destructive/mutating/none
+confirm_level = "unknown"       # lowest risk level that needs your approval: mutating/unknown/destructive, or never
+confirm_delay_ms = 10000        # how long other commands that change something are shown before they run
 settle_ms = 500                 # idle time to regard command output as settled
 threshold_ms = 30000            # report unsettled output to the LLM after this long
 llm_input_char_interval = 10    # ms between the keys the LLM types (0 = no wait, negative = all at once)
@@ -109,6 +113,29 @@ skills_dir = ""                 # skills (default: ~/.expecto/skills)
 # MCP
 mcp_connect_timeout_ms = 10000  # per-server connection timeout
 ```
+
+
+## Command Approval
+
+An LLM may try to run potentially dangerous commands. Like the auto mode
+of Claude Code, `expecto` has another LLM judge the risk of the commands
+that the agent is about to run, and asks for your approval depending on
+the result. `readonly` commands run automatically. `mutating` commands,
+which change something, run after 10 seconds unless you stop them.
+`unknown` commands, whose effect cannot be determined, and `destructive`
+commands, which are hard to undo, do not run until you approve them.
+
+```
+▸ sudo systemctl restart sshd
+▸ systemctl status sshd --no-pager
+! Risk: mutating - restarts sshd; new connections fail for a moment
+
+Approve? [Y/n/space] (space: pause). Runs in 10s
+```
+
+The judgment can be wrong, and it does not cover MCP tools or the keys
+that the agent sends to interactive programs. Press `Ctrl-C` to stop the
+agent at any time.
 
 
 ## Skills

@@ -181,9 +181,8 @@ def _msg(entry: object) -> dict[str, object]:
 
 class TestToolParams:
     def test_run_command_params(self) -> None:
-        params = RunCommandParams(command="ls -la")
-        assert params.command == "ls -la"
-        assert params.risk == "read_only"
+        params = RunCommandParams(commands=["ls -la"])
+        assert params.commands == ["ls -la"]
 
     def test_send_keys_params(self) -> None:
         params = SendKeysParams(keys="<C-c>")
@@ -202,12 +201,10 @@ class TestTools:
             params = function["parameters"]
             assert params["additionalProperties"] is False
 
-    def test_run_command_schema_requires_risk(self) -> None:
+    def test_run_command_takes_only_commands(self) -> None:
         params = TOOLS[0]["function"]["parameters"]
-        required = cast("list[str]", params["required"])
-        assert set(required) == {"command", "risk", "risk_reason"}
-        properties = cast("dict[str, dict[str, object]]", params["properties"])
-        assert properties["risk"]["enum"] == ["read_only", "mutating", "destructive"]
+        assert params["required"] == ["commands"]
+        assert list(cast("dict[str, object]", params["properties"])) == ["commands"]
 
 
 class TestParseToolCall:
@@ -216,13 +213,13 @@ class TestParseToolCall:
         item = _function_call(
             "call_1",
             "run_command",
-            '{"command": "df -h", "risk": "read_only", "risk_reason": "reads only"}',
+            '{"commands": ["df -h", "free"]}',
         )
         parsed = client._parse_tool_call(item)
         assert parsed.call_id == "call_1"
         assert parsed.name == "run_command"
         assert isinstance(parsed.params, RunCommandParams)
-        assert parsed.params.command == "df -h"
+        assert parsed.params.commands == ["df -h", "free"]
         assert parsed.error is None
 
     def test_send_keys(self) -> None:
@@ -301,7 +298,7 @@ class TestConversation:
         assert content.endswith("## Goal\nsecond")
 
     async def test_tool_calls_parsed_and_outputs_recorded(self) -> None:
-        args = '{"command": "ls", "risk": "read_only", "risk_reason": "list"}'
+        args = '{"commands": ["ls"]}'
         client, _ = _client_with_fake_stream([
             (
                 [],
@@ -348,7 +345,7 @@ class TestConversation:
     async def test_history_is_append_only_across_requests(self) -> None:
         """Each request's messages extend the previous request's messages
         as an exact prefix — the prompt-cache invariant."""
-        args = '{"command": "ls", "risk": "read_only", "risk_reason": "list"}'
+        args = '{"commands": ["ls"]}'
         client, captured = _client_with_fake_stream([
             (
                 [],
@@ -441,6 +438,16 @@ class TestCompaction:
         assert "## Current Terminal Screen" in content
         assert "$ prompt" in content
         assert content.endswith("## Goal\nnext")
+
+    async def test_on_compact_is_called_only_after_a_compaction(self) -> None:
+        calls: list[str] = []
+        summary = HandoffSummary(environment="env", activities="acts", notes="notes")
+        for parsed, expected in ((None, []), (summary, ["compacted"])):
+            client, _, _ = self._client_for_compaction(parsed)
+            client.set_on_compact(lambda: calls.append("compacted"))
+            client.finish_query()
+            await client.start_query("next", screen_text="$ ")
+            assert calls == expected
 
     async def test_compaction_failure_keeps_history(self) -> None:
         client, _, parse_captured = self._client_for_compaction(
@@ -705,7 +712,7 @@ class TestAgentsMd:
         assert prompt.startswith(SYSTEM_PROMPT)
         assert "Always use `show` commands on rtr1." in prompt
         # The section states where the instructions come from and that they
-        # do not override the risk rules.
+        # do not override the tool protocol.
         assert "AGENTS.md" in prompt
         assert "do not override the tool protocol" in prompt
 

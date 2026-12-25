@@ -187,7 +187,9 @@ class InputRouter:
         # Where in _query_buf the next character goes (a character index).
         self._query_cursor: int = 0
         self._utf8_pending: bytearray = bytearray()
-        self._on_executing_input: Callable[[int], None] | None = None
+        self._on_executing_input: Callable[[bytes], None] | None = None
+        # Bytes of the current chunk for that handler.
+        self._executing_input: bytearray = bytearray()
         self._response_filter: ResponseFilter = ResponseFilter()
 
     @property
@@ -203,9 +205,10 @@ class InputRouter:
         """The cursor position in the query text, in characters."""
         return self._query_cursor
 
-    def set_executing_input_handler(self, handler: Callable[[int], None]) -> None:
-        """Set the receiver for bytes typed while an execution is running
-        (wired by IORelay: key requests, Ctrl-C cancellation)."""
+    def set_executing_input_handler(self, handler: Callable[[bytes], None]) -> None:
+        """Set the receiver for input typed while an execution is running,
+        one call per chunk (wired by IORelay: key requests, Ctrl-C
+        cancellation)."""
         self._on_executing_input = handler
 
     def set_passthrough(self) -> None:
@@ -230,6 +233,11 @@ class InputRouter:
             # of a terminal reply.
             for byte in self._response_filter.flush_chunk_end():
                 self._dispatch_byte(byte)
+        if self._executing_input:
+            typed = bytes(self._executing_input)
+            self._executing_input.clear()
+            if self._on_executing_input is not None:
+                self._on_executing_input(typed)
 
     def _claimed_keys(self) -> frozenset[int]:
         """The keys whose CSI-encoded form is decoded back to a control
@@ -279,8 +287,7 @@ class InputRouter:
         if self._state == State.PASSTHROUGH:
             self._handle_passthrough(byte)
         elif self._state == State.EXECUTING:
-            if self._on_executing_input is not None:
-                self._on_executing_input(byte)
+            self._executing_input.append(byte)
         else:
             self._handle_query(byte)
 

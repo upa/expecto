@@ -255,7 +255,8 @@ MakeExpecto = Callable[..., ExpectoSession]
 def make_expecto(llama_server: str, tmp_path: Path) -> Iterator[MakeExpecto]:
     """Factory for expecto instances wrapping bash, configured to talk
     to the local llama-server. Extra config.toml lines can be appended
-    per test (e.g. 'confirm_level = "none"')."""
+    per test. Commands run without a review unless a test sets
+    confirm_level: the tiny model over-classifies harmless commands."""
     sessions: list[ExpectoSession] = []
 
     def _make(config_extra: str = "") -> ExpectoSession:
@@ -266,6 +267,11 @@ def make_expecto(llama_server: str, tmp_path: Path) -> Iterator[MakeExpecto]:
             f'base_url = "{llama_server}/v1"\n'
             'model = "qwen3-0.6b"\n'
             f'log_file = "{log_file}"\n'
+            + (
+                ""
+                if "confirm_level" in config_extra
+                else 'confirm_level = "never"\nconfirm_delay_ms = 0\n'
+            )
             + config_extra,
         )
         session = ExpectoSession(str(config_file), log_file=str(log_file))

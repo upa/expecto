@@ -61,6 +61,7 @@ class TestConfigDir:
         assert warnings == []
         assert config.agents_md_file == str(tmp_path / "AGENTS.md")
         assert config.dangerous_patterns_file == str(tmp_path / "dangerous_patterns.txt")
+        assert config.allowed_commands_file == str(tmp_path / "allowed_commands.txt")
 
     def test_config_dir_holds_the_default_config_file(self, tmp_path: Path) -> None:
         (tmp_path / "config.toml").write_text('model = "dir-model"\n')
@@ -79,7 +80,11 @@ class TestDefaults:
         assert config.openai_base_url is None
         assert config.openai_reasoning_effort is None
         assert config.hotkey == DEFAULT_HOTKEY
-        assert config.confirm_level == "destructive"
+        assert config.confirm_level == "unknown"
+        assert config.confirm_delay_ms == 10000
+        assert config.judge_model is None
+        assert config.judge_reasoning_effort == "none"
+        assert config.judge_timeout_ms == 10000
         assert config.scrollback_lines == 5000
         assert config.settle_ms == 500
         assert config.threshold_ms == 30000
@@ -115,6 +120,10 @@ class TestConfigFile:
 shell = "/usr/bin/fish"
 hotkey = "ctrl-]"
 confirm_level = "mutating"
+confirm_delay_ms = 0
+judge_model = "small-model"
+judge_reasoning_effort = "low"
+judge_timeout_ms = 3000
 scrollback_lines = 1000
 settle_ms = 300
 threshold_ms = 10000
@@ -135,6 +144,10 @@ new_output_max_chars = 5000
         assert config.shell == "/usr/bin/fish"
         assert config.hotkey == 0x1D
         assert config.confirm_level == "mutating"
+        assert config.confirm_delay_ms == 0
+        assert config.judge_model == "small-model"
+        assert config.judge_reasoning_effort == "low"
+        assert config.judge_timeout_ms == 3000
         assert config.scrollback_lines == 1000
         assert config.settle_ms == 300
         assert config.threshold_ms == 10000
@@ -291,8 +304,22 @@ shell = 3
         self, isolated_home: Path, tmp_path: Path,
     ) -> None:
         config, warnings = _load_toml(tmp_path, 'confirm_level = "detructive"\n')
-        assert config.confirm_level == "destructive"
+        assert config.confirm_level == "unknown"
         assert any("confirm_level" in w for w in warnings)
+
+    def test_empty_judge_reasoning_effort_is_not_sent(
+        self, isolated_home: Path, tmp_path: Path,
+    ) -> None:
+        config, warnings = _load_toml(tmp_path, 'judge_reasoning_effort = ""\n')
+        assert warnings == []
+        assert config.judge_reasoning_effort is None
+
+    def test_invalid_judge_reasoning_effort_warns(
+        self, isolated_home: Path, tmp_path: Path,
+    ) -> None:
+        config, warnings = _load_toml(tmp_path, 'judge_reasoning_effort = "turbo"\n')
+        assert config.judge_reasoning_effort == "none"
+        assert any("judge_reasoning_effort" in w for w in warnings)
 
     def test_invalid_reasoning_effort_warns(
         self, isolated_home: Path, tmp_path: Path,

@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
-def _display_width(text: str) -> int:
+def display_width(text: str) -> int:
     width = 0
     for ch in text:
         eaw = unicodedata.east_asian_width(ch)
@@ -135,8 +135,8 @@ class QueryModeUI:
         before character `cursor` of the query text."""
         return (
             self._start_col
-            + _display_width(self._prompt)
-            + _display_width(self._text[:cursor])
+            + display_width(self._prompt)
+            + display_width(self._text[:cursor])
         )
 
     def _row_after_write(self, cursor: int) -> int:

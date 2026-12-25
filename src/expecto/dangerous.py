@@ -3,8 +3,8 @@ from __future__ import annotations
 import re
 
 # Deterministic backstop for unmistakably catastrophic commands. This list
-# is intentionally minimal: its job is to be a floor under the LLM's own
-# risk classification (escalation only), not to enumerate every dangerous
+# is intentionally minimal: its job is to be a floor under the judge's
+# classification (escalation only), not to enumerate every dangerous
 # command. Users extend it via the dangerous patterns file (§ config).
 BUILTIN_DANGEROUS_PATTERNS: list[str] = [
     r"\brm\s+(-[a-z]+\s+)+/(\*|\s|$)",        # rm -rf / (root, not scoped paths)
@@ -22,7 +22,7 @@ class DangerousCommandMatcher:
     """Matches commands against dangerous patterns (builtin + user-defined).
 
     A match escalates the command's risk to destructive regardless of the
-    LLM's own classification; it never de-escalates."""
+    judge's classification; it never de-escalates."""
 
     def __init__(self, patterns: list[re.Pattern[str]]) -> None:
         self._patterns = patterns
