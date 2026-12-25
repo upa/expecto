@@ -14,13 +14,16 @@ from expecto.response_filter import FilterResult, ResponseFilter
 _MODIFIED_KEY = re.compile(
     rb"\x1b\["
     rb"(?:27;(?P<xmod>\d+)(?::\d+)*;(?P<xcode>\d+)~"          # modifyOtherKeys
-    rb"|(?P<ucode>\d+)(?::\d+)*;(?P<umod>\d+)(?::\d+)*(?:;[\d:]*)?u)"  # CSI u
+    rb"|(?P<ucode>\d+)(?::\d+)*(?:;(?P<umod>\d+)(?::\d+)*(?:;[\d:]*)?)?u)"  # CSI u
 )
 
 # Modifier bits, once the encoding's +1 bias is removed:
-# 1 = Shift, 2 = Alt, 4 = Ctrl, 8 = Super.
+# 1 = Shift, 2 = Alt, 4 = Ctrl, 8 = Super, 64 = Caps Lock, 128 = Num Lock.
 _MOD_SHIFT = 0x01
 _MOD_CTRL = 0x04
+_MOD_LOCKS = 0x40 | 0x80
+
+_ESC = 0x1B
 
 # Which key a terminal names for the control bytes that are not Ctrl+letter.
 # Several keys share one byte (Ctrl-^ and Ctrl-6 both give 0x1E), and the
@@ -45,20 +48,23 @@ def _base_codes(control_byte: int) -> tuple[int, ...]:
     return _CTRL_BASE_CODES.get(control_byte, ())
 
 
+def _modifier_bits(modifier: int) -> int:
+    """The held modifiers, without the encoding's +1 bias and the locks."""
+    return max(modifier - 1, 0) & ~_MOD_LOCKS
+
+
 def _has_ctrl(modifier: int) -> bool:
     """Whether the reported modifier is Ctrl, possibly with Shift.
 
     Shift is allowed because which of "/" and "_" needs it depends on the
     keyboard layout; Alt and Super are not, since they make a different
     key that the legacy encoding would not have produced either."""
-    bits = modifier - 1
-    if bits < 0:
-        return False
+    bits = _modifier_bits(modifier)
     return bool(bits & _MOD_CTRL) and not bits & ~(_MOD_CTRL | _MOD_SHIFT)
 
 
 def rewrite_modified_keys(data: bytes, wanted: frozenset[int]) -> bytes:
-    """Turn CSI-encoded Ctrl-key sequences back into their legacy control
+    """Turn CSI-encoded Ctrl keys and Esc back into their legacy control
     byte, for the bytes in `wanted` only. Everything else — including
     encoded keys expecto does not claim — is returned byte for byte, so
     what reaches the child is unchanged.
@@ -73,7 +79,9 @@ def rewrite_modified_keys(data: bytes, wanted: frozenset[int]) -> bytes:
         if match.group("xcode") is not None:
             code, modifier = int(match.group("xcode")), int(match.group("xmod"))
         else:
-            code, modifier = int(match.group("ucode")), int(match.group("umod"))
+            code, modifier = int(match.group("ucode")), int(match.group("umod") or 1)
+        if code == _ESC and _ESC in wanted and not _modifier_bits(modifier):
+            return b"\x1b"
         if _has_ctrl(modifier):
             for control_byte in wanted:
                 if code in _base_codes(control_byte):
@@ -228,8 +236,8 @@ class InputRouter:
         byte (see rewrite_modified_keys).
 
         The hotkey always: expecto swallows it in every state, so the
-        child never sees it either way. Ctrl-C only outside passthrough,
-        where stdin is withheld from the child anyway — decoding it in
+        child never sees it either way. Ctrl-C and Esc only outside passthrough,
+        where stdin is withheld from the child anyway — decoding them in
         passthrough would hand the child the legacy byte it asked the
         terminal not to send, throwing away the distinction it turned
         modifyOtherKeys on to get. The query line's Emacs-style keys
@@ -237,8 +245,8 @@ class InputRouter:
         if self._state == State.PASSTHROUGH:
             return frozenset({self._hotkey})
         if self._state == State.QUERY:
-            return frozenset({self._hotkey, 0x03, *_CTRL_KEYS})
-        return frozenset({self._hotkey, 0x03})
+            return frozenset({self._hotkey, 0x03, _ESC, *_CTRL_KEYS})
+        return frozenset({self._hotkey, 0x03, _ESC})
 
     def _handle_byte(self, byte: int) -> None:
         if self._state in (State.QUERY, State.EXECUTING):

@@ -1,3 +1,5 @@
+import pytest
+
 from expecto.input_router import InputRouter, State
 
 
@@ -462,6 +464,29 @@ class TestModifiedKeyEncodings:
         router.handle(b"\x1b[99;5u")  # Ctrl-C: "c" (99) with Ctrl (5)
         assert router.state == State.PASSTHROUGH
         assert cancelled == [True]
+
+    # Esc as the kitty protocol encodes it (fish 4.x turns that on):
+    # plain, with an explicit "no modifier", and with Num Lock (129) on.
+    @pytest.mark.parametrize("esc", [b"\x1b[27u", b"\x1b[27;1u", b"\x1b[27;129u"])
+    def test_encoded_esc_cancels_query_mode(self, esc: bytes) -> None:
+        forwarded: list[bytes] = []
+        router = self._router(forwarded)
+        router.handle(bytes([0x1F]))
+        router.handle(b"abc")
+        router.handle(esc)
+        assert router.state == State.PASSTHROUGH
+        assert forwarded == []
+
+    def test_encoded_esc_reaches_the_child_in_passthrough(self) -> None:
+        forwarded: list[bytes] = []
+        router = self._router(forwarded)
+        router.handle(b"\x1b[27u")
+        assert b"".join(forwarded) == b"\x1b[27u"
+
+    def test_hotkey_is_recognized_with_num_lock_on(self) -> None:
+        router = self._router([])
+        router.handle(b"\x1b[47;133u")
+        assert router.state == State.QUERY
 
 
 class TestQueryLineEditing:

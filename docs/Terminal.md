@@ -2,9 +2,9 @@
 
 ## 1. Hotkey under encoded keyboards
 
-Programs such as vim enable modifyOtherKeys or the kitty keyboard protocol. The terminal then sends Ctrl-/ as an escape sequence instead of the byte 0x1F, so a plain byte comparison misses the hotkey. expecto rewrites the encoded form of the keys it claims to the legacy byte and forwards everything else unchanged.
+Programs such as vim and fish 4.x enable modifyOtherKeys or the kitty keyboard protocol. The terminal then sends Ctrl-/ as an escape sequence instead of the byte 0x1F, so a plain byte comparison misses the hotkey. expecto rewrites the encoded form of the keys it claims to the legacy byte and forwards everything else unchanged.
 
-expecto claims the hotkey in every state, because the child never receives it. It claims Ctrl-C only in query and executing, and the Ctrl keys that edit the query only in query, where input is withheld from the child anyway. Rewriting them in passthrough would hand the child the legacy byte it asks the terminal not to send.
+expecto claims the hotkey in every state, because the child never receives it. It claims Ctrl-C and Esc, which the kitty protocol also encodes, only in query and executing, and the Ctrl keys that edit the query only in query, where input is withheld from the child anyway. Rewriting them in passthrough would hand the child the legacy byte it asks the terminal not to send.
 
 Because the encoding names the unmodified key, every key that yields the same control byte matches: Ctrl-/, Ctrl-_, and Ctrl-7 for 0x1F. The user may also hold Shift, because the keyboard layout decides whether `/` or `_` needs it, but not Alt or Super.
 
