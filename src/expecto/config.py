@@ -340,7 +340,7 @@ class ExpectoConfig:
     new_output_max_chars: int = 20000
     # ms between the characters/keys of a tool call typed into the pty;
     # 0 types them one by one without waiting, negative types at once.
-    llm_input_char_interval: float = 15.0
+    llm_input_char_interval: float = 10.0
     confirm_level: ConfirmLevel = "destructive"
     dangerous_patterns_file: str = ""
     agents_md_file: str = ""

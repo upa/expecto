@@ -259,7 +259,7 @@ shell = 3
     ) -> None:
         config, warnings = _load_toml(tmp_path, "")
         assert warnings == []
-        assert config.llm_input_char_interval == 15.0
+        assert config.llm_input_char_interval == 10.0
 
     @pytest.mark.parametrize(
         ("value", "expected"),
@@ -281,7 +281,7 @@ shell = 3
         config, warnings = _load_toml(
             tmp_path, f"llm_input_char_interval = {value}\n",
         )
-        assert config.llm_input_char_interval == 15.0
+        assert config.llm_input_char_interval == 10.0
         assert any(
             "llm_input_char_interval" in w and "expected a number" in w
             for w in warnings
