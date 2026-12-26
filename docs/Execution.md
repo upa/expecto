@@ -38,13 +38,24 @@ After typing, expecto waits until the command finishes or needs input. It never 
 - **Silence.** No output for `settle_ms`.
 - **The cursor's row.** A prompt or a question leaves text on it. After Enter, a command that is still working usually leaves it empty.
 
-The mode gives the state of the shell:
+A shell turns bracketed paste on with `ESC[?2004h` and off with `ESC[?2004l`. For `sleep 2`, it sends:
+
+```
+ESC[?2004h$ sleep 2     the shell is reading a command line
+ESC[?2004l              Enter was typed: the shell is running the command
+                        (no output for 2 seconds)
+ESC[?2004h$             the command finished: the shell is reading the next line
+```
+
+The mode exists for another purpose: while it is on, the terminal marks pasted text, so that a shell does not run pasted lines at once.
+
+These sequences give the state of the shell:
 
 | state | meaning |
 |:--|:--|
 | `INIT` | expecto typed something, and the shell has reported nothing since |
-| `RUNNING` | the shell turned the mode off: a command is running |
-| `READY` | the shell turned the mode on: it is reading input again |
+| `RUNNING` | `ESC[?2004l` arrived: a command is running |
+| `READY` | `ESC[?2004h` arrived: the shell is reading input again |
 
 A network device or an old shell reports nothing, so the state stays `INIT` even after a command finishes.
 
