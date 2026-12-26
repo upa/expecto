@@ -174,9 +174,10 @@ def builtin_commands(
         return "\n".join(lines)
 
     async def list_skills(_args: str) -> str:
-        if not skills:
+        available = [*skills, *(mcp.skills if mcp is not None else [])]
+        if not available:
             return f"no skills (add <name>/{SKILL_FILE} in {config.skills_dir})"
-        return "\n".join(_entry(s.name, s.description) for s in skills)
+        return "\n".join(_entry(s.name, s.description) for s in available)
 
     async def show_help(_args: str) -> str:
         return "\n".join(

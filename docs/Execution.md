@@ -37,7 +37,7 @@ Output that continues past `settle_timeout_ms` is not an error, because builds a
 
 ## 5. Result size
 
-Without a cap, one `cat` of a large file could overflow the context window in the middle of a query, before compaction can run. expecto therefore cuts results of `run_command`, `send_keys`, and MCP tools to `tool_output_max_percent` of `context_window`, estimating 4 characters per token. The default of 4% is close to what Codex CLI and Claude Code allow.
+Without a cap, one `cat` of a large file could overflow the context window in the middle of a query, before compaction can run. expecto therefore cuts results of `run_command`, `send_keys`, and MCP tools, and skills from MCP servers, to `tool_output_max_percent` of `context_window`, estimating 4 characters per token. The default of 4% is close to what Codex CLI and Claude Code allow.
 
 The cut keeps the beginning and the end, where the first errors and final state are, and adds a note for the LLM.
 
@@ -88,7 +88,7 @@ The examples only illustrate the levels. The judge decides from the context, and
 
 `readonly` commands run at once without being shown first. Commands at any other level need `y` if the level is at or above `confirm_level`. Otherwise they run after `confirm_delay_ms` unless the user stops them.
 
-With `confirm_level = "never"`, expecto does not call the judge and ignores the dangerous patterns. Every command, including a read-only one, is shown and runs after `confirm_delay_ms`, and nothing needs `y`.
+With `confirm_level = "never"`, expecto does not call the judge and ignores the dangerous patterns. Every command, including a read-only one, is shown and runs after `confirm_delay_ms`, and no command needs `y`.
 
 ### 6.3 Tool schema
 
@@ -192,10 +192,11 @@ The message stays in the history even if the judge fails, times out, or is inter
 | `commands` | how far the commands of the previous review ran: all typed or stopped after N of M (both with a fixed reason when the output shows a sign of a problem, §6.9), declined by the user, or interrupted by the user after N of M (0 if none ran) |
 | `send_keys` | the keys |
 | an MCP tool's name | the arguments, cut to a short length |
+| `load_skill` | the name of a skill loaded from an MCP server |
 
 expecto writes the `commands` event from its own knowledge and never quotes the terminal in it. "All typed" does not mean success, because expecto sees no exit status. Everything else is JSON-encoded so that text inside it cannot imitate an event or a section.
 
-The judge does not receive the worker's text, terminal output other than that one line (cut to a short length), MCP results, `load_skill` calls, the user's `AGENTS.md`, or its own earlier answers. Without those answers, one approval does not become a precedent.
+The judge does not receive the worker's text, terminal output other than that one line (cut to a short length), MCP results, the text of skills, the names of the user's own skills that were loaded, the user's `AGENTS.md`, or its own earlier answers. Without those answers, one approval does not become a precedent.
 
 The answer follows this schema. `reason` is one sentence for the user in the language of the goal: what changes and what could go wrong. It is empty for `readonly`.
 
@@ -330,7 +331,7 @@ An approval matches the exact text. As long as the final level is still `unknown
 
 Ctrl-C cancels the execution at any point, including during a confirmation, restores the display, and shows `● interrupted`. If the execution has run `run_command` or `send_keys`, Ctrl-C also goes to the child process. A silent command looks finished, so expecto cannot tell whether one is still running, and Ctrl-C at an idle shell prompt is harmless.
 
-expecto discards all other keys pressed during an execution, except responses to a confirmation (§6.8).
+expecto discards all other keys pressed during an execution, except responses to a confirmation (§6.8 and `Skills.md`).
 
 Any other failure, such as an API error, ends the execution with `! Error: ...`.
 

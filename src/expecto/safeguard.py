@@ -14,10 +14,13 @@ from expecto.query_ui import display_width
 from expecto.style import Mark, is_hidden, one_line, sgr, show, spinner
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from expecto.config import ConfirmLevel
     from expecto.dangerous import DangerousCommandMatcher
     from expecto.io_relay import IORelay
     from expecto.judge import RiskLevel
+    from expecto.mcp_client import MCPSkill
     from expecto.screen_buffer import ScreenBuffer
 
 # Keys are ignored for this long after the confirmation appears, so that
@@ -140,6 +143,27 @@ def _rows(text: str, cols: int) -> int:
     return rows
 
 
+def _answer(key: bytes, enter: bytes) -> bytes:
+    return enter if key in (b"\r", b"\n") else key.lower()
+
+
+def _skill_lines(skill: MCPSkill, text: str) -> list[str]:
+    """The whole SKILL.md and the names of the other files, as shown."""
+    lines = [
+        _visible(line.expandtabs(4))
+        for line in text.strip().replace("\r\n", "\n").split("\n")
+    ]
+    if skill.files:
+        files = ", ".join(
+            f"{_visible(path)} ({size} bytes)" for path, size in skill.files.items()
+        )
+        count = len(skill.files)
+        lines += [
+            "", f"{Mark.NOTICE} {count} more file{'s' if count > 1 else ''}: {files}",
+        ]
+    return lines
+
+
 class _CommandPreview:
     """Commands awaiting the user's decision, listed below the cursor's
     line with a footer. The list stays on the screen; only the footer's
@@ -202,7 +226,8 @@ class CommandReviewer(Protocol):
 
 
 class Safeguard:
-    """Decides whether reviewed commands may be typed (docs/Execution.md §6).
+    """Decides whether reviewed commands may be typed (docs/Execution.md §6)
+    and whether a skill from an MCP server may be loaded (docs/Skills.md §3).
 
     Commands that are not read-only are listed on the terminal, and the
     list stays there. The child's output is held back until the decision,
@@ -227,6 +252,8 @@ class Safeguard:
         self._confirm_level: ConfirmLevel = confirm_level
         self._confirm_delay_s: float = confirm_delay_ms / 1000
         self._dangerous_matcher = dangerous_matcher
+        # The content of each allowed skill, by server and URI.
+        self._allowed_skills: dict[tuple[str, str], frozenset[tuple[str, str]]] = {}
 
     async def approve(self, commands: list[str]) -> Decision:
         """Decide whether to type the commands. Ctrl-C arrives as
@@ -304,51 +331,102 @@ class Safeguard:
         """Show the commands and wait for an answer. Unless needs_yes, they
         run after the delay. storable is the command that may be allowed
         beyond this once, None when nothing may."""
-        loop = asyncio.get_running_loop()
-        deadline: float | None = None
-        guard_s = KEY_GUARD_S
         if not needs_yes:
-            deadline = loop.time() + self._confirm_delay_s
-            guard_s = min(guard_s, self._confirm_delay_s)
-            question = self._countdown_line(self._confirm_delay_s)
-        elif storable is None:
-            question = "Approve? [y/N] "
+            answer = await self._count_down(preview, notes)
         else:
-            question = "Approve? [y/N/s/a] (s: allow this session, a: always allow) "
-        preview.draw([*notes, "", question])
-        await asyncio.sleep(guard_s)
+            answers = (b"y", b"n")
+            question = "Approve? [y/N] "
+            if storable is not None:
+                answers = (b"y", b"n", b"s", b"a")
+                question = "Approve? [y/N/s/a] (s: allow this session, a: always allow) "
+            preview.draw([*notes, "", question])
+            await asyncio.sleep(KEY_GUARD_S)
+            answer = await self._next_answer(answers, enter=b"n")
+        if answer is None:
+            return Decision.RUN
+        preview.echo_answer(answer.decode())
+        if storable is not None and answer in (b"s", b"a"):
+            self._store_approval(storable, permanently=answer == b"a")
+        return Decision.DECLINE if answer == b"n" else Decision.RUN
 
-        while True:
-            timeout: float | None = None
-            if deadline is not None:
-                remaining = max(deadline - loop.time(), 0.0)
-                if remaining == 0:
-                    preview.replace_last_line("Approve? [Y/n] (no answer, running)")
-                    return Decision.RUN
-                preview.replace_last_line(self._countdown_line(remaining))
-                # Wake up when the number of whole seconds shown changes.
-                timeout = remaining - (math.ceil(remaining) - 1)
+    async def _count_down(
+        self, preview: _CommandPreview, notes: list[str],
+    ) -> bytes | None:
+        """Show the commands and the countdown. Returns the user's answer,
+        or None when the delay is over without one."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._confirm_delay_s
+        preview.draw([*notes, "", self._countdown_line(self._confirm_delay_s)])
+        await asyncio.sleep(min(KEY_GUARD_S, self._confirm_delay_s))
+        while (remaining := deadline - loop.time()) > 0:
+            preview.replace_last_line(self._countdown_line(remaining))
+            # Wake up when the number of whole seconds shown changes.
+            timeout = remaining - (math.ceil(remaining) - 1)
             try:
                 key = await asyncio.wait_for(self._relay.next_key(), timeout)
             except TimeoutError:
                 continue
-
-            answer = key.lower()
-            if key in (b"\r", b"\n"):
-                answer = b"n" if needs_yes else b"y"
+            answer = _answer(key, enter=b"y")
             if answer in (b"y", b"n"):
-                preview.echo_answer(answer.decode())
-                return Decision.RUN if answer == b"y" else Decision.DECLINE
-            if needs_yes and storable is not None and answer in (b"s", b"a"):
-                preview.echo_answer(answer.decode())
-                self._store_approval(storable, permanently=answer == b"a")
-                return Decision.RUN
+                return answer
             # Not only the space key pauses the countdown, but any key
             # without another meaning: whoever presses one in a hurry wants
             # the commands not to run.
-            if deadline is not None:
-                deadline = None
-                preview.replace_last_line("Approve? [Y/n] (paused) ")
+            preview.replace_last_line("Approve? [Y/n] (paused) ")
+            return await self._next_answer((b"y", b"n"), enter=b"y")
+        preview.replace_last_line("Approve? [Y/n] (no answer, running)")
+        return None
+
+    async def _next_answer(self, answers: tuple[bytes, ...], enter: bytes) -> bytes:
+        """Wait for one of the answers, ignoring any other key."""
+        while True:
+            answer = _answer(await self._relay.next_key(), enter)
+            if answer in answers:
+                return answer
+
+    async def approve_skill(
+        self, skill: MCPSkill, read: Callable[[], Awaitable[str]],
+    ) -> bool:
+        """Ask whether to load a skill from an MCP server, unless the user
+        has allowed the same content in this session. read() fetches its
+        SKILL.md, only if the user wants to see it."""
+        key = (skill.ref.server, skill.ref.uri)
+        allowed = self._allowed_skills.get(key)
+        if allowed == skill.content:
+            return True
+        lines = [
+            f"  {skill.description}",
+            f"{Mark.PROBLEM} From the MCP server {skill.ref.server}. "
+            "It can make the agent run commands",
+        ]
+        if allowed is not None:
+            lines.append(f"{Mark.PROBLEM} It has changed since you allowed it")
+        question = "Load? [y/N/v] (v: view the whole skill) "
+        answers = (b"y", b"n", b"v")
+        self._relay.pause_pty()
+        try:
+            self._write_lines([*lines, "", question])
+            await asyncio.sleep(KEY_GUARD_S)
+            answer = await self._next_answer(answers, enter=b"n")
+            if answer == b"v":
+                self._write_lines(["v", ""])
+                async with spinner(self._stdout_fd):
+                    text = await read()
+                self._write_lines([*_skill_lines(skill, text), "", "Load? [y/N] "])
+                await asyncio.sleep(KEY_GUARD_S)
+                answer = await self._next_answer((b"y", b"n"), enter=b"n")
+            self._write_lines([answer.decode()])
+        finally:
+            write_all(self._stdout_fd, b"\r\n")
+            self._relay.resume_pty()
+        if answer == b"n":
+            return False
+        self._allowed_skills[key] = skill.content
+        return True
+
+    def _write_lines(self, lines: list[str]) -> None:
+        text = "\r\n".join(lines)
+        write_all(self._stdout_fd, f"{sgr()}{text}\x1b[0m".encode())
 
     def _store_approval(self, command: str, permanently: bool) -> None:
         if not permanently:

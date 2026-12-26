@@ -19,7 +19,7 @@ from expecto.slash_commands import (
     builtin_commands,
     is_slash_command,
 )
-
+from tests.mcp_inprocess import skill_entry
 
 @pytest.mark.parametrize(
     ("text", "expected"),
@@ -337,3 +337,13 @@ class TestBuiltinCommands:
             c.name: c for c in builtin_commands(config, llm, judge, None, skills)
         }
         assert await commands["skills"].run("") == "bgp: Use bgp\njunos: Use junos"
+
+    async def test_skills_from_mcp_servers(
+        self, config: ExpectoConfig, llm: LLMClient, judge: Judge,
+    ) -> None:
+        manager = MCPManager()
+        manager.skills.append(skill_entry("refunds"))
+        commands = {
+            c.name: c for c in builtin_commands(config, llm, judge, manager, skills=[])
+        }
+        assert await commands["skills"].run("") == "mcp:docs:refunds: Use it"

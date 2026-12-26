@@ -1,6 +1,6 @@
 # MCP client
 
-MCP servers give the LLM information the terminal cannot provide, such as an issue tracker or an inventory database. Their tools join the same loop as the terminal tools (`Execution.md`).
+MCP servers give the LLM information the terminal cannot provide, such as an issue tracker or an inventory database. Their tools join the same loop as the terminal tools (`Execution.md`). Servers can also provide skills (`Skills.md`).
 
 ## 1. Configuration
 
@@ -15,7 +15,7 @@ expecto warns and drops a server with an unknown `type`, a missing required key,
 
 ## 2. Connection
 
-expecto connects before starting the child and switching the terminal to raw mode. The tool list must be fixed before the first LLM request; connecting in the background would delay that request or change the list. The cost is that each slow server delays the shell by at most `connect_timeout_ms`. expecto warns and drops a server that fails to connect so a side service cannot keep the user from getting a shell. The warning soon scrolls away, so `/mcps` shows why a server failed along with the list of tools.
+expecto connects before starting the child and switching the terminal to raw mode. The lists of tools and skills must be fixed before the first LLM request; connecting in the background would delay that request or change them. The cost is that each slow server delays the shell by at most `connect_timeout_ms`. If only listing the skills fails, expecto warns and still uses the tools. expecto warns and drops a server that fails to connect so a side service cannot keep the user from getting a shell. The warning soon scrolls away, so `/mcps` shows the list of tools and why a server failed.
 
 Connections stay open for the entire session. The SDK requires the same task to open and close them.
 

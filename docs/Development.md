@@ -38,12 +38,12 @@ End-to-end tests run a real expecto against llama.cpp's `llama-server` with a sm
 | `executor` | execution loop | `Execution.md` |
 | `keys` | key notation of `send_keys` | `Execution.md` |
 | `settle` | settle detection | `Execution.md` |
-| `safeguard` | confirmation of commands, stored approvals, signs of errors in the output | `Execution.md` |
+| `safeguard` | confirmation of commands and of skills from MCP servers, stored approvals, signs of errors in the output | `Execution.md`, `Skills.md` |
 | `judge` | the LLM conversation that reviews commands | `Execution.md` |
 | `dangerous` | dangerous-command patterns | `Execution.md` |
 | `llm_client` | LLM requests, history, compaction, system prompt, JSONL log | `Conversation.md`, `Execution.md` |
 | `config` | `config.toml` | `Config.md` |
-| `mcp_client` | MCP servers | `MCP.md` |
+| `mcp_client` | MCP servers, their tools and skills | `MCP.md`, `Skills.md` |
 | `skills` | skills | `Skills.md` |
 
 ## 4. Conventions

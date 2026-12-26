@@ -125,7 +125,7 @@ new_output_max_chars = 20000    # max characters of recent terminal output sent 
 tool_output_max_percent = 4     # max size of one command's output sent to the LLM, as % of context_window
 
 [command_approval]
-confirm_level = "unknown"       # ask before commands of this risk or higher: mutating/unknown/destructive (never: no judging, no asking)
+confirm_level = "unknown"       # ask before commands of this risk or higher: mutating/unknown/destructive (never: no judging, no asking about commands)
 confirm_delay_ms = 10000        # time you have to stop the other commands before they run (readonly ones run at once)
 judge_model = ""                # the LLM that judges the risk of commands (empty: same as model)
 judge_reasoning_effort = "none" # same values as reasoning_effort (empty: the model's default)
@@ -185,6 +185,12 @@ Only the `description` goes into the agent's system prompt; when a
 goal matches it, the agent calls `load_skill` and reads the rest; a
 long procedure costs you nothing until it is relevant. Write the
 description to say both what the skill covers and when to use it.
+
+An MCP server can provide skills too, if it supports
+[Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview).
+They are named `mcp:<server>:<skill>`. Because someone else wrote them,
+`expecto` asks before the agent loads one. Press `v` to read the whole
+skill first.
 
 
 

@@ -47,7 +47,9 @@ from expecto.llm_client import (
     build_system_prompt,
     load_agents_md,
 )
+from expecto.mcp_client import MCPSkill
 from expecto.skills import Skill
+from tests.mcp_inprocess import skill_entry
 
 
 def _make_config(**overrides: object) -> ExpectoConfig:
@@ -737,13 +739,46 @@ class TestSkills:
 
     def test_mcp_tools_are_added_without_dropping_load_skill(self) -> None:
         client = LLMClient(_make_config(), skills=[_skill("bgp")])
-        client.set_mcp_tools([MCP_TOOL_DEF])
+        client.set_mcp([MCP_TOOL_DEF])
         assert [t["function"]["name"] for t in client._tools] == [
             "run_command", "send_keys", "load_skill", "mcp__DOCS__search",
         ]
         system = cast("str", _msg(client._messages[0])["content"])
         assert "- bgp: does a thing" in system
         assert "mcp__" in system
+
+
+class TestMCPSkills:
+    def _system(self, client: LLMClient) -> str:
+        return cast("str", _msg(client._messages[0])["content"])
+
+    def test_listed_apart_from_the_users_own(self) -> None:
+        client = LLMClient(_make_config(), skills=[_skill("bgp")])
+        client.set_mcp([], [skill_entry("refunds")], ["docs"])
+        own, _, from_mcp = self._system(client).partition("# Skills from MCP Servers")
+        assert "- bgp: does a thing\n" in own
+        assert "- mcp:docs:refunds: Use it\n" in from_mcp
+        assert "mcp__" not in from_mcp
+
+    @pytest.mark.parametrize("skills", [[], [skill_entry("refunds")]])
+    def test_load_skill_is_offered(self, skills: list[MCPSkill]) -> None:
+        """Also for a server that lists none: it may name one by its URI."""
+        client = LLMClient(_make_config())
+        client.set_mcp([MCP_TOOL_DEF], skills, ["docs"])
+        assert [t["function"]["name"] for t in client._tools] == [
+            "run_command", "send_keys", "load_skill", "mcp__DOCS__search",
+        ]
+        assert "provide skills too: docs." in self._system(client)
+        parsed = client._parse_tool_call(
+            _function_call("call_1", "load_skill", '{"name": "mcp:docs:refunds"}'),
+        )
+        assert parsed.params == LoadSkillParams(name="mcp:docs:refunds")
+
+    def test_nothing_from_the_servers_changes_nothing(self) -> None:
+        client = LLMClient(_make_config())
+        client.set_mcp([], [], [])
+        assert self._system(client) == SYSTEM_PROMPT
+        assert len(client._tools) == 2
 
 
 class TestMCPTools:
@@ -754,7 +789,7 @@ class TestMCPTools:
         ]
         assert "mcp__" not in cast("str", _msg(client._messages[0])["content"])
 
-        client.set_mcp_tools([MCP_TOOL_DEF])
+        client.set_mcp([MCP_TOOL_DEF])
         assert [t["function"]["name"] for t in client._tools] == [
             "run_command", "send_keys", "mcp__DOCS__search",
         ]
@@ -764,12 +799,12 @@ class TestMCPTools:
 
     def test_no_mcp_tools_leaves_the_prompt_alone(self) -> None:
         client = LLMClient(_make_config())
-        client.set_mcp_tools([])
+        client.set_mcp([])
         assert _msg(client._messages[0])["content"] == SYSTEM_PROMPT
 
     def test_mcp_call_is_parsed_with_raw_arguments(self) -> None:
         client = LLMClient(_make_config())
-        client.set_mcp_tools([MCP_TOOL_DEF])
+        client.set_mcp([MCP_TOOL_DEF])
         parsed = client._parse_tool_call(
             _function_call("call_1", "mcp__DOCS__search", '{"q": "bgp", "n": 3}'),
         )
@@ -780,7 +815,7 @@ class TestMCPTools:
 
     def test_mcp_call_without_arguments(self) -> None:
         client = LLMClient(_make_config())
-        client.set_mcp_tools([MCP_TOOL_DEF])
+        client.set_mcp([MCP_TOOL_DEF])
         parsed = client._parse_tool_call(
             _function_call("call_1", "mcp__DOCS__search", ""),
         )
@@ -790,7 +825,7 @@ class TestMCPTools:
 
     def test_malformed_mcp_arguments_become_an_error(self) -> None:
         client = LLMClient(_make_config())
-        client.set_mcp_tools([MCP_TOOL_DEF])
+        client.set_mcp([MCP_TOOL_DEF])
         parsed = client._parse_tool_call(
             _function_call("call_1", "mcp__DOCS__search", "[1, 2]"),
         )
@@ -811,7 +846,7 @@ class TestMCPTools:
             ([], _completion(_final_message("ok"))),
             ([], _completion(_final_message("ok again"))),
         ])
-        client.set_mcp_tools([MCP_TOOL_DEF])
+        client.set_mcp([MCP_TOOL_DEF])
         await client.start_query("first", screen_text="$ ")
         await client.step()
         for request in captured:

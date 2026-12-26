@@ -49,6 +49,12 @@ class TestLoadSkills:
         skills, _ = load_skills(str(tmp_path))
         assert [s.name for s in skills] == ["alpha", "middle", "zebra"]
 
+    def test_name_like_that_of_an_mcp_skill_is_skipped(self, tmp_path: Path) -> None:
+        _write_skill(tmp_path, "mcp:docs:refunds", SKILL_MD)
+        skills, warnings = load_skills(str(tmp_path))
+        assert skills == []
+        assert "MCP" in warnings[0]
+
     def test_missing_directory_is_normal(self, tmp_path: Path) -> None:
         skills, warnings = load_skills(str(tmp_path / "nonexistent"))
         assert skills == []

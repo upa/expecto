@@ -7,7 +7,7 @@ dependencies = [
     "pyte>=0.8",
     "openai>=1.0",
     "python-dotenv>=1.2.2",
-    "mcp>=2.0",
+    "mcp[skills]>=2.4.1,<2.5",
 ]
 
 [project.scripts]

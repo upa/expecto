@@ -346,7 +346,9 @@ def main(argv: list[str] | None = None) -> None:
             status(f"connecting to {len(config.mcp_servers)} MCP server(s)...")
             for warning in await mcp_manager.connect(config.mcp_servers):
                 warn(warning)
-            llm_client.set_mcp_tools(mcp_manager.tool_defs())
+            llm_client.set_mcp(
+                mcp_manager.tool_defs(), mcp_manager.skills, mcp_manager.skill_servers,
+            )
 
         tty_ctrl.enter_raw()
         pty_mgr.spawn(command)

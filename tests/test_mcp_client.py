@@ -1,17 +1,37 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import socket
 import sys
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from mcp.types import ListToolsResult, Tool
+from mcp import MCPError
+from mcp.client import Transport
+from mcp.extensions.skills.server import Skills
+from mcp.extensions.skills.types import (
+    GetSkillRequestParams,
+    GetSkillResult,
+    ListSkillsRequestParams,
+    ListSkillsResult,
+    SkillResource,
+)
+from mcp.extensions.skills.types import Skill as SkillEntry
+from mcp.server import MCPServer, ServerRequestContext
 
 from expecto.config import MCPServerConfig, MCPServerType
-from expecto.mcp_client import MCPManager, qualified_tool_name
+from expecto.mcp_client import (
+    MCPManager,
+    MCPSkillError,
+    MCPSkillMismatchError,
+    MCPTool,
+    qualified_tool_name,
+)
+from tests.mcp_inprocess import InProcessManager, SkillServer, skill_md
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -34,55 +54,41 @@ def _stdio_server(name: str = "S") -> MCPServerConfig:
     )
 
 
-class _FakeSession:
-    """Stands in for mcp.ClientSession: async context manager with
-    initialize() and list_tools()."""
-
-    def __init__(self, tools: list[Tool], fail: Exception | None = None) -> None:
-        self._tools = tools
-        self._fail = fail
-        self.closed = False
-
-    async def __aenter__(self) -> "_FakeSession":
-        return self
-
-    async def __aexit__(self, *exc: object) -> None:
-        self.closed = True
-
-    async def initialize(self) -> None:
-        if self._fail is not None:
-            raise self._fail
-
-    async def list_tools(self) -> ListToolsResult:
-        return ListToolsResult(tools=self._tools)
+def _server(*tools: str) -> MCPServer:
+    server = MCPServer("test")
+    for name in tools:
+        def tool(q: str) -> str:
+            return q
+        server.add_tool(tool, name=name, description=f"{name} does things")
+    return server
 
 
-def _install_fakes(
-    monkeypatch: pytest.MonkeyPatch, sessions: dict[str, _FakeSession],
-) -> None:
-    """Replace the transports and ClientSession so connect() can be tested
-    without real servers; sessions are keyed by server name."""
-
-    async def fake_open_transport(
-        self: MCPManager, server: MCPServerConfig, stack: object,
-    ) -> tuple[object, object]:
-        if server.name not in sessions:
-            raise ConnectionRefusedError("connection refused")
-        return (server.name, None)
-
-    monkeypatch.setattr(MCPManager, "_open_transport", fake_open_transport)
-    monkeypatch.setattr(
-        "expecto.mcp_client.ClientSession",
-        lambda read, _write: sessions[str(read)],
-    )
+GetSkill = Callable[
+    [ServerRequestContext, GetSkillRequestParams], Awaitable[GetSkillResult],
+]
 
 
-def _tool(name: str) -> Tool:
-    return Tool(
-        name=name,
-        description=f"{name} does things",
-        input_schema={"type": "object", "properties": {"q": {"type": "string"}}},
-    )
+def _get_from(entries: list[SkillEntry]) -> GetSkill:
+    async def get_skill(
+        _ctx: ServerRequestContext, params: GetSkillRequestParams,
+    ) -> GetSkillResult:
+        for entry in entries:
+            if entry.uri == params.uri:
+                return GetSkillResult(skill=entry, ttl_ms=0, cache_scope="private")
+        raise MCPError(code=-32602, message=f"no skill at {params.uri}")
+    return get_skill
+
+
+def _server_listing(listed: list[SkillEntry], served: list[SkillEntry]) -> MCPServer:
+    """A server with given entries, which need not have any files."""
+    async def list_skills(
+        _ctx: ServerRequestContext, _params: ListSkillsRequestParams,
+    ) -> ListSkillsResult:
+        return ListSkillsResult(skills=listed, ttl_ms=0, cache_scope="private")
+
+    return MCPServer("test", extensions=[
+        Skills(list_skills=list_skills, get_skill=_get_from(served)),
+    ])
 
 
 class TestQualifiedToolName:
@@ -91,53 +97,43 @@ class TestQualifiedToolName:
 
 
 class TestConnect:
-    async def test_collects_tools_from_every_server(
-        self, monkeypatch: pytest.MonkeyPatch, errlog: TextIO,
-    ) -> None:
-        _install_fakes(monkeypatch, {
-            "A": _FakeSession([_tool("search")]),
-            "B": _FakeSession([_tool("search"), _tool("write")]),
+    async def test_collects_tools_from_every_server(self) -> None:
+        manager = InProcessManager({
+            "A": _server("search"), "B": _server("search", "write"),
         })
-        manager = MCPManager(errlog)
-        warnings = await manager.connect([
-            MCPServerConfig(name="A", type="sse", url="http://a"),
-            MCPServerConfig(name="B", type="sse", url="http://b"),
-        ])
-        assert warnings == []
-        assert [t.qualified_name for t in manager.tools] == [
-            "mcp__A__search", "mcp__B__search", "mcp__B__write",
-        ]
-        assert manager.tools[0].description == "search does things"
-        assert manager.tools[0].input_schema["type"] == "object"
+        try:
+            assert await manager.connect_all() == []
+            assert [t.qualified_name for t in manager.tools] == [
+                "mcp__A__search", "mcp__B__search", "mcp__B__write",
+            ]
+            assert manager.tools[0].description == "search does things"
+            assert manager.tools[0].input_schema["type"] == "object"
+            assert manager.skill_servers == []
+        finally:
+            await manager.aclose()
 
-    async def test_failing_server_is_dropped_others_kept(
-        self, monkeypatch: pytest.MonkeyPatch, errlog: TextIO,
-    ) -> None:
-        _install_fakes(monkeypatch, {"GOOD": _FakeSession([_tool("search")])})
-        manager = MCPManager(errlog)
-        warnings = await manager.connect([
-            MCPServerConfig(name="DEAD", type="sse", url="http://dead"),
-            MCPServerConfig(name="GOOD", type="sse", url="http://good"),
-        ])
-        assert [t.qualified_name for t in manager.tools] == ["mcp__GOOD__search"]
-        assert len(warnings) == 1
-        assert "mcp.DEAD" in warnings[0]
-        assert "connection refused" in warnings[0]
-        assert list(manager.failures) == ["DEAD"]
-        assert "connection refused" in manager.failures["DEAD"]
+    async def test_failing_server_is_dropped_others_kept(self) -> None:
+        class Manager(InProcessManager):
+            async def _open_transport(
+                self,
+                server: MCPServerConfig,
+                stack: contextlib.AsyncExitStack[bool | None],
+            ) -> Transport:
+                if server.name == "DEAD":
+                    raise ConnectionRefusedError("connection refused")
+                return await super()._open_transport(server, stack)
 
-    async def test_initialize_failure_is_reported(
-        self, monkeypatch: pytest.MonkeyPatch, errlog: TextIO,
-    ) -> None:
-        _install_fakes(
-            monkeypatch, {"A": _FakeSession([], fail=RuntimeError("handshake failed"))},
-        )
-        manager = MCPManager(errlog)
-        warnings = await manager.connect(
-            [MCPServerConfig(name="A", type="sse", url="http://a")],
-        )
-        assert manager.tools == []
-        assert "handshake failed" in warnings[0]
+        manager = Manager({"DEAD": _server(), "GOOD": _server("search")})
+        try:
+            warnings = await manager.connect_all()
+            assert [t.qualified_name for t in manager.tools] == ["mcp__GOOD__search"]
+            assert len(warnings) == 1
+            assert "mcp.DEAD" in warnings[0]
+            assert "connection refused" in warnings[0]
+            assert list(manager.failures) == ["DEAD"]
+            assert "connection refused" in manager.failures["DEAD"]
+        finally:
+            await manager.aclose()
 
     async def test_slow_server_times_out(
         self, monkeypatch: pytest.MonkeyPatch, errlog: TextIO,
@@ -227,30 +223,164 @@ class TestStdioTransport:
 
 
 class TestToolDefs:
-    async def test_exposes_namespaced_non_strict_functions(
-        self, monkeypatch: pytest.MonkeyPatch, errlog: TextIO,
-    ) -> None:
-        _install_fakes(monkeypatch, {"A": _FakeSession([_tool("search")])})
-        manager = MCPManager(errlog)
-        await manager.connect([MCPServerConfig(name="A", type="sse", url="http://a")])
-        (definition,) = manager.tool_defs()
-        assert definition["type"] == "function"
-        function = definition["function"]
-        assert function["name"] == "mcp__A__search"
-        # The server's own schema is passed through, and strict mode — which
-        # arbitrary MCP schemas do not satisfy — is not claimed.
-        assert function["parameters"] == _tool("search").input_schema
-        assert "strict" not in function
-        assert "A" in function["description"]
+    async def test_exposes_namespaced_non_strict_functions(self) -> None:
+        manager = InProcessManager({"A": _server("search")})
+        try:
+            await manager.connect_all()
+            (definition,) = manager.tool_defs()
+            assert definition["type"] == "function"
+            function = definition["function"]
+            assert function["name"] == "mcp__A__search"
+            # The server's own schema is passed through, and strict mode —
+            # which arbitrary MCP schemas do not satisfy — is not claimed.
+            assert function["parameters"] == manager.tools[0].input_schema
+            assert "strict" not in function
+            assert "A" in function["description"]
+        finally:
+            await manager.aclose()
 
-    async def test_tool_without_description_still_gets_one(
-        self, monkeypatch: pytest.MonkeyPatch, errlog: TextIO,
-    ) -> None:
-        bare = Tool(name="run", input_schema={"type": "object"})
-        _install_fakes(monkeypatch, {"A": _FakeSession([bare])})
-        manager = MCPManager(errlog)
-        await manager.connect([MCPServerConfig(name="A", type="sse", url="http://a")])
+    async def test_tool_without_description_still_gets_one(self) -> None:
+        manager = MCPManager()
+        manager.tools.append(MCPTool("A", "run", "mcp__A__run", "", {}))
         assert manager.tool_defs()[0]["function"]["description"]
+
+
+class TestSkills:
+    async def _connected(self, files: dict[str, str]) -> InProcessManager:
+        manager = InProcessManager({"docs": SkillServer(files).mcp})
+        assert await manager.connect_all() == []
+        return manager
+
+    async def test_lists_and_reads_a_skill(self) -> None:
+        manager = await self._connected({
+            "refunds/SKILL.md": skill_md("refunds", description="Handle a refund"),
+            "refunds/ref/my policy.md": "30 days.",
+        })
+        try:
+            (skill,) = manager.skills
+            assert (skill.name, skill.description) == ("mcp:docs:refunds", "Handle a refund")
+            assert skill.files == {"ref/my policy.md": 8}
+            assert manager.find_skill("mcp:docs:refunds") == skill.ref
+            assert await manager.get_skill(skill.ref) == skill
+            assert "1. Do it." in await manager.read_skill_file(skill)
+            assert await manager.read_skill_file(skill, "ref/my policy.md") == "30 days."
+        finally:
+            await manager.aclose()
+        assert manager.skills == []
+
+    async def test_skills_of_the_same_name_get_their_path(self) -> None:
+        manager = await self._connected({
+            "billing/refunds/SKILL.md": skill_md("refunds"),
+            "refunds/SKILL.md": skill_md("refunds"),
+            "other/SKILL.md": skill_md("other"),
+        })
+        try:
+            assert sorted(skill.name for skill in manager.skills) == [
+                "mcp:docs:billing/refunds", "mcp:docs:other", "mcp:docs:refunds",
+            ]
+        finally:
+            await manager.aclose()
+
+    async def test_changed_or_unlisted_file_is_a_mismatch(self) -> None:
+        server = SkillServer({"a/SKILL.md": skill_md("a"), "a/x.md": "x"})
+        manager = InProcessManager({"docs": server.mcp})
+        try:
+            await manager.connect_all()
+            (skill,) = manager.skills
+            server.files["a/x.md"] = "y"
+            server.files["a/new.md"] = "new"
+            for path in ("x.md", "new.md", "../b/SKILL.md"):
+                with pytest.raises(MCPSkillMismatchError, match="x.md"):
+                    await manager.read_skill_file(skill, path)
+            current = await manager.get_skill(skill.ref)
+            assert current.content != skill.content
+            assert await manager.read_skill_file(current, "new.md") == "new"
+        finally:
+            await manager.aclose()
+
+    async def test_unlisted_skill_is_found_by_uri(self) -> None:
+        """Also when the server lists nothing."""
+        entry = SkillEntry(
+            uri="skill://hidden/SKILL.md",
+            frontmatter={"name": "hidden", "description": "Hidden"},
+            resources=[SkillResource(
+                uri="skill://hidden/SKILL.md", digest="sha256:" + "0" * 64, size=1,
+            )],
+        )
+        manager = InProcessManager({"docs": _server_listing([], [entry])})
+        try:
+            assert await manager.connect_all() == []
+            assert manager.skills == []
+            assert manager.skill_servers == ["docs"]
+            ref = manager.find_skill("mcp:docs:skill://hidden/SKILL.md")
+            assert ref is not None
+            assert (await manager.get_skill(ref)).description == "Hidden"
+            gone = manager.find_skill("mcp:docs:skill://gone/SKILL.md")
+            assert gone is not None
+            with pytest.raises(MCPSkillError, match="cannot load skill"):
+                await manager.get_skill(gone)
+        finally:
+            await manager.aclose()
+
+    async def test_uri_of_a_listed_skill_is_that_skill(self) -> None:
+        manager = await self._connected({"a/SKILL.md": skill_md("a")})
+        try:
+            (skill,) = manager.skills
+            assert manager.find_skill("mcp:docs:skill://a/SKILL.md") == skill.ref
+        finally:
+            await manager.aclose()
+
+    @pytest.mark.parametrize("name", [
+        "a", "docs:a", "mcp:docs:b", "mcp:other:a", "mcp:other:skill://a/SKILL.md",
+        "docs:skill://a/SKILL.md", "skill://a/SKILL.md",
+        "mcp:docs:skill://a\x1b/SKILL.md", "mcp:docs:",
+    ])
+    async def test_unknown_names(self, name: str) -> None:
+        manager = await self._connected({"a/SKILL.md": skill_md("a")})
+        try:
+            assert manager.find_skill(name) is None
+        finally:
+            await manager.aclose()
+
+    async def test_skill_without_digests_is_skipped(self) -> None:
+        entry = SkillEntry(
+            uri="skill://live/SKILL.md",
+            frontmatter={"name": "live", "description": "Live"},
+            resources="dynamic",
+        )
+        manager = InProcessManager({"docs": _server_listing([entry], [entry])})
+        try:
+            (warning,) = await manager.connect_all()
+            assert "mcp.docs: skill skill://live/SKILL.md" in warning
+            assert manager.skills == []
+            ref = manager.find_skill("mcp:docs:skill://live/SKILL.md")
+            assert ref is not None
+            with pytest.raises(MCPSkillError, match="digests"):
+                await manager.get_skill(ref)
+        finally:
+            await manager.aclose()
+
+    @pytest.mark.parametrize("hangs", [False, True])
+    async def test_failure_to_list_skills_keeps_the_tools(self, hangs: bool) -> None:
+        async def list_skills(
+            _ctx: ServerRequestContext, _params: ListSkillsRequestParams,
+        ) -> ListSkillsResult:
+            if hangs:
+                await asyncio.sleep(10)
+            raise RuntimeError("broken")
+
+        server = MCPServer("test", extensions=[
+            Skills(list_skills=list_skills, get_skill=_get_from([])),
+        ])
+        server.add_tool(lambda: "ok", name="ping", description="Ping")
+        manager = InProcessManager({"docs": server}, connect_timeout_ms=500)
+        try:
+            (warning,) = await manager.connect_all()
+            assert "skills not available" in warning
+            assert manager.failures == {}
+            assert await manager.call("mcp__docs__ping", {}) == "ok"
+        finally:
+            await manager.aclose()
 
 
 class TestCall:

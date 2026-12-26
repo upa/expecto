@@ -414,6 +414,38 @@ class TestMCP:
         session.enter_query("/mcps")
         session.expect("● e2e.get_marker: ".encode())
 
+    def test_mcp_skill_is_loaded_after_approval(self, make_expecto: MakeExpecto) -> None:
+        """A skill of an MCP server is listed, shown on request, and loaded
+        and followed only after the user allows it."""
+        server_py = Path(__file__).with_name("mcp_server.py")
+        session = make_expecto(
+            "\n[mcp.e2e]\n"
+            'type = "stdio"\n'
+            f'command = "{sys.executable}"\n'
+            f'args = ["{server_py}"]\n',
+        )
+        session.wait_prompt()
+        session.enter_query("/skills")
+        session.expect(
+            "● mcp:e2e:marker-skill: How to print the MCP skill marker.".encode(),
+        )
+        session.enter_query(
+            "Use the load_skill tool to load the skill named mcp:e2e:marker-skill, "
+            "then follow its instructions.",
+        )
+        session.expect("▸ skill: mcp:e2e:marker-skill".encode(), timeout=LLM_TIMEOUT)
+        session.expect(b"Load? [y/N/v]")
+        session.drain(0.5)  # keys right after the question are ignored
+        session.send(b"v")
+        session.expect(b"echo MCP_SKILL_777")
+        session.expect(b"Load? [y/N] ")
+        assert not any(
+            "You must now call" in json.dumps(e) for e in session.read_log()
+        )
+        session.drain(0.5)
+        session.send(b"y")
+        session.expect(b"\rMCP_SKILL_777", timeout=LLM_TIMEOUT)
+
 
 class TestSkills:
     def test_skill_is_listed_loaded_and_followed(

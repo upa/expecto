@@ -27,6 +27,7 @@ from expecto.safeguard import (
     stop_reason,
 )
 from expecto.screen_buffer import ScreenBuffer
+from tests.mcp_inprocess import skill_entry, skill_md
 
 ROWS, COLS = 12, 40
 
@@ -513,3 +514,98 @@ class TestStopReason:
 
     def test_the_echoed_command_does_not_count(self) -> None:
         assert stop_reason("$ echo error: x permission denied\n$", "$") is None
+
+
+class TestSkillApproval:
+    def _ask(
+        self, safeguard: Safeguard, text: str = "", files: dict[str, str] | None = None,
+    ) -> asyncio.Task[bool]:
+        self.reads = 0
+
+        async def read() -> str:
+            self.reads += 1
+            return text
+
+        return asyncio.create_task(
+            safeguard.approve_skill(skill_entry(files=files), read),
+        )
+
+    @pytest.mark.parametrize("level", ["never", "destructive"])
+    @pytest.mark.parametrize(("key", "loaded"), [
+        (b"y", True), (b"n", False), (b"\r", False),
+    ])
+    async def test_always_asks(
+        self, session: Session, level: ConfirmLevel, key: bytes, loaded: bool,
+    ) -> None:
+        safeguard = session.safeguard(level, confirm_delay_ms=0)
+        task = self._ask(safeguard)
+        await session.shows("Load? [y/N/v]")
+        screen = session.screen()
+        assert "  Use it" in screen[0]
+        assert "From the MCP server docs." in screen[1]
+        for ignored in (b" ", b"s", b"a", b"\x1b[200~y\x1b[201~"):
+            session.key(ignored)
+            await asyncio.sleep(0.01)
+        assert not task.done()
+        session.key(key)
+        assert await task is loaded
+        assert self.reads == 0
+        assert session.judge.calls == 0
+
+    async def test_view_shows_everything_and_asks_again(self, session: Session) -> None:
+        text = skill_md("refunds", body="step \x1b[2J one\r\n\tstep two")
+        task = self._ask(session.safeguard(), text, {"x.md": "abc", "y.md": ""})
+        await session.shows("Load? [y/N/v]")
+        session.key(b"v")
+        await session.shows("Load? [y/N]")
+        screen = session.screen()
+        assert "name: refunds" in screen
+        assert "step \\u001b[2J one" in screen
+        assert "    step two" in screen
+        assert "● 2 more files: x.md (3 bytes), y.md (0" in screen
+        session.key(b"v")
+        await asyncio.sleep(0.01)
+        assert not task.done()
+        session.key(b"y")
+        assert await task
+        assert self.reads == 1
+
+    async def test_allowed_until_the_content_changes(self, session: Session) -> None:
+        safeguard = session.safeguard()
+        task = self._ask(safeguard)
+        await session.shows("Load?")
+        session.key(b"y")
+        assert await task
+        assert await self._ask(safeguard)
+
+        task = self._ask(safeguard, files={"new.md": "new"})
+        await session.shows("It has changed since you allowed it")
+        await session.shows("Load?")
+        session.key(b"n")
+        assert not await task
+        assert await self._ask(safeguard)
+
+    async def test_a_declined_skill_is_asked_about_again(self, session: Session) -> None:
+        safeguard = session.safeguard()
+        for _ in range(2):
+            task = self._ask(safeguard)
+            await session.shows("Load?")
+            session.key(b"n")
+            assert not await task
+            session.child_writes(b"\x1b[2J\x1b[H")
+            session.screen()
+
+    async def test_child_output_is_held_back_until_the_answer(
+        self, session: Session,
+    ) -> None:
+        """Also after Ctrl-C."""
+        paused: list[str] = []
+        session.relay.pause_pty = lambda: paused.append("pause")  # ty: ignore[invalid-assignment]
+        session.relay.resume_pty = lambda: paused.append("resume")  # ty: ignore[invalid-assignment]
+        task = self._ask(session.safeguard())
+        await session.shows("Load?")
+        assert paused == ["pause"]
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert paused == ["pause", "resume"]

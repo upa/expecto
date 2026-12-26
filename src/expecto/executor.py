@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from expecto.io_relay import IORelay
+    from expecto.mcp_client import MCPSkill, MCPSkillRef
     from expecto.safeguard import Safeguard
     from expecto.screen_buffer import ScreenBuffer, ScreenMark
     from expecto.skills import Skill
@@ -23,21 +24,37 @@ from expecto.llm_client import (
     SendKeysParams,
     StepResult,
 )
-from expecto.mcp_client import TOOL_NAME_PREFIX
+from expecto.mcp_client import (
+    TOOL_NAME_PREFIX,
+    MCPSkillError,
+    MCPSkillMismatchError,
+)
 from expecto.safeguard import Decision, check_commands, stop_reason
 from expecto.settle import SettleResult
-from expecto.skills import render_skill, render_skill_file
-from expecto.style import Mark, fresh_line, sgr, show, spinner
+from expecto.skills import (
+    SKILL_FILE,
+    render_mcp_skill,
+    render_mcp_skill_file,
+    render_skill,
+    render_skill_file,
+)
+from expecto.style import Mark, fresh_line, one_line, sgr, show, spinner
 
 T = TypeVar("T")
 
-# This many declined run_command calls in a row end the execution.
+# This many declined calls in a row end the execution.
 MAX_DECLINES = 3
 
 DECLINED_TOOL_OUTPUT = (
     "The commands were not executed: the user declined to run them. "
     "Take a different approach, or stop calling tools and explain why the "
     "goal cannot be achieved without them."
+)
+
+DECLINED_SKILL_OUTPUT = (
+    "The skill was not loaded: the user declined it. Do not load it again. "
+    "Continue without it, or stop calling tools and explain why the goal "
+    "cannot be achieved without it."
 )
 
 INTERRUPTED_TOOL_OUTPUT = (
@@ -53,6 +70,13 @@ MCP_TRUNCATION_HINT = (
     "If you need the omitted part, call the tool again with arguments that "
     "narrow its result, if it offers any."
 )
+SKILL_TRUNCATION_HINT = (
+    "The omitted part cannot be loaded. If it could matter, tell the user "
+    "that the skill is too long instead of guessing what it says."
+)
+
+_LABEL_MAX_CHARS = 200
+_ERROR_MAX_CHARS = 400
 
 
 def _truncate_middle(text: str, max_chars: int) -> str:
@@ -106,7 +130,16 @@ def _join_outputs(outputs: list[str]) -> str:
 class MCPCaller(Protocol):
     """The MCP servers, as seen by the Executor."""
 
+    @property
+    def skills(self) -> list[MCPSkill]: ...
+
     async def call(self, qualified_name: str, arguments: dict[str, object]) -> str: ...
+
+    def find_skill(self, name: str) -> MCPSkillRef | None: ...
+
+    async def get_skill(self, ref: MCPSkillRef) -> MCPSkill: ...
+
+    async def read_skill_file(self, skill: MCPSkill, path: str = ...) -> str: ...
 
 
 def _mcp_label(qualified_name: str) -> str:
@@ -152,6 +185,8 @@ class ReviewEvents(Protocol):
     def record_send_keys(self, keys: str) -> None: ...
 
     def record_mcp_call(self, name: str, arguments: dict[str, object]) -> None: ...
+
+    def record_mcp_skill(self, name: str) -> None: ...
 
 
 class _StreamingFinal:
@@ -214,6 +249,9 @@ class Executor:
         self._new_output_max_chars = new_output_max_chars
         self._mcp = mcp
         self._skills: dict[str, Skill] = {s.name: s for s in skills or []}
+        # The skills loaded from MCP servers. Their other files are read as
+        # these entries describe them, not as the server does by then.
+        self._loaded_mcp_skills: dict[MCPSkillRef, MCPSkill] = {}
         self._type_interval_ms = type_interval_ms
         self._tool_output_max_chars = tool_output_max_chars
 
@@ -403,7 +441,11 @@ class Executor:
             return
 
         if isinstance(call.params, LoadSkillParams):
-            self._run_load_skill(call.call_id, call.params)
+            ref = self._mcp.find_skill(call.params.name) if self._mcp else None
+            if ref is None:
+                self._run_load_skill(call.call_id, call.params)
+            else:
+                await self._run_load_mcp_skill(call.call_id, ref, call.params.file)
             return
 
         if isinstance(call.params, MCPToolParams):
@@ -593,7 +635,9 @@ class Executor:
         necessarily where the terminal is connected."""
         skill = self._skills.get(params.name)
         if skill is None:
-            available = ", ".join(sorted(self._skills)) or "(none)"
+            from_mcp = self._mcp.skills if self._mcp is not None else []
+            names = sorted([*self._skills, *(s.name for s in from_mcp)])
+            available = ", ".join(names) or "(none)"
             self._llm.add_tool_output(
                 call_id,
                 f"Error: unknown skill: {params.name}. Available skills: {available}",
@@ -615,6 +659,73 @@ class Executor:
                 f"Files bundled with this skill: {bundled}"
             )
         self._llm.add_tool_output(call_id, output)
+
+    async def _run_load_mcp_skill(
+        self, call_id: str, ref: MCPSkillRef, file: str,
+    ) -> None:
+        """Hand the LLM a skill from an MCP server, or another of its
+        files, if the user allows it (docs/Skills.md §3)."""
+        if file == SKILL_FILE:
+            file = ""
+        label = one_line(f"{ref.name}/{file}" if file else ref.name, _LABEL_MAX_CHARS)
+        show(self._stdout_fd, Mark.ACTION, f"skill: {label}", end="\r\n")
+        try:
+            output = await self._load_mcp_skill(ref, file)
+        except MCPSkillError as exc:
+            output = f"Error: {exc}"
+            show(
+                self._stdout_fd, Mark.PROBLEM, one_line(output, _ERROR_MAX_CHARS),
+                start="", end="\r\n",
+            )
+        except asyncio.CancelledError:
+            self._llm.add_tool_output(call_id, INTERRUPTED_TOOL_OUTPUT)
+            raise
+        self._add_truncated_output(call_id, output, SKILL_TRUNCATION_HINT)
+
+    async def _load_mcp_skill(self, ref: MCPSkillRef, file: str) -> str:
+        assert self._mcp is not None
+        mcp = self._mcp
+        loaded = self._loaded_mcp_skills.get(ref)
+        if file and loaded is not None:
+            text = await self._thinking(mcp.read_skill_file(loaded, file))
+            return render_mcp_skill_file(loaded, file, text)
+
+        async def fetch(skill: MCPSkill) -> str | None:
+            """The text to hand over, None when the user declines. What the
+            user has viewed is not fetched again, so it is what is loaded."""
+            viewed: list[str] = []
+
+            async def view() -> str:
+                viewed.append(await mcp.read_skill_file(skill))
+                return viewed[0]
+
+            if not await self._safeguard.approve_skill(skill, view):
+                return None
+            if viewed and not file:
+                return viewed[0]
+            return await self._thinking(mcp.read_skill_file(skill, file or SKILL_FILE))
+
+        skill = await self._thinking(mcp.get_skill(ref))
+        try:
+            text = await fetch(skill)
+        except MCPSkillMismatchError:
+            # It may have changed right after its entry was fetched.
+            skill = await self._thinking(mcp.get_skill(ref))
+            text = await fetch(skill)
+        if text is None:
+            self._declines += 1
+            return DECLINED_SKILL_OUTPUT
+        self._loaded_mcp_skills[ref] = skill
+        self._judge.record_mcp_skill(ref.name)
+        if file:
+            return render_mcp_skill_file(skill, file, text)
+        return render_mcp_skill(skill, text)
+
+    def _add_truncated_output(self, call_id: str, output: str, hint: str) -> None:
+        shown = _truncate_middle(output, self._tool_output_max_chars)
+        if shown != output:
+            shown += _truncation_note(output, hint)
+        self._llm.add_tool_output(call_id, shown)
 
     async def _run_mcp_call(self, call_id: str, params: MCPToolParams) -> None:
         """Call an MCP tool and record its result (docs/MCP.md §4).
@@ -641,10 +752,7 @@ class Executor:
         except asyncio.CancelledError:
             self._llm.add_tool_output(call_id, INTERRUPTED_TOOL_OUTPUT)
             raise
-        shown = _truncate_middle(output, self._tool_output_max_chars)
-        if shown != output:
-            shown += _truncation_note(output, MCP_TRUNCATION_HINT)
-        self._llm.add_tool_output(call_id, shown)
+        self._add_truncated_output(call_id, output, MCP_TRUNCATION_HINT)
 
     def _show_final(self, text: str) -> None:
         """Show a final response that did not arrive via streaming."""

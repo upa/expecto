@@ -14,6 +14,9 @@ from expecto import safeguard as safeguard_module
 from expecto.config import ConfirmLevel
 from expecto.dangerous import DangerousCommandMatcher
 from expecto.executor import (
+    DECLINED_SKILL_OUTPUT,
+    INTERRUPTED_TOOL_OUTPUT,
+    SKILL_TRUNCATION_HINT,
     COMMAND_TRUNCATION_HINT,
     MCP_TRUNCATION_HINT,
     Executor,
@@ -31,9 +34,11 @@ from expecto.llm_client import (
     SendKeysParams,
     StepResult,
 )
+from expecto.mcp_client import MCPManager
 from expecto.safeguard import ApprovalStore, Safeguard
 from expecto.screen_buffer import ScreenBuffer
 from expecto.skills import Skill
+from tests.mcp_inprocess import InProcessManager, SkillServer, skill_md
 
 HOTKEY = bytes([0x1F])
 ENTER = bytes([0x0D])
@@ -97,10 +102,11 @@ def _skill_result(step: int, name: str, file: str = "") -> StepResult:
     )
 
 
-class FakeMCP:
-    """Implements the MCPCaller protocol with a canned answer."""
+class FakeMCP(MCPManager):
+    """MCP servers with a canned answer to every call."""
 
     def __init__(self, output: str = "mcp result", delay: float = 0.0) -> None:
+        super().__init__()
         self._output = output
         self._delay = delay
         self.calls: list[tuple[str, dict[str, object]]] = []
@@ -143,6 +149,9 @@ class FakeJudge:
 
     def record_mcp_call(self, name: str, arguments: dict[str, object]) -> None:
         self.events.append(f"{name} {arguments}")
+
+    def record_mcp_skill(self, name: str) -> None:
+        self.events.append(f"load_skill {name}")
 
 
 class FakeLLMClient:
@@ -295,13 +304,10 @@ class Harness:
 
     async def answer_prompts(self, marker: bytes, answers: list[bytes]) -> None:
         """Each time marker appears (again) on stdout, type the next answer."""
-        answered = 0
-        pending = list(answers)
-        while pending:
-            if self.output().count(marker) > answered:
-                answered += 1
-                self.user_types(pending.pop(0))
-            await asyncio.sleep(0.005)
+        for count, answer in enumerate(answers, start=1):
+            await _until(lambda: self.output().count(marker) >= count)
+            await asyncio.sleep(0.03)  # past the time in which keys are ignored
+            self.user_types(answer)
 
 
 async def _until(cond: Callable[[], bool], timeout: float = 5.0) -> None:
@@ -330,7 +336,7 @@ async def make_harness(
         confirm_delay_ms: int = 5000,
         screen: ScreenBuffer | None = None,
         new_output_max_chars: int = 20000,
-        mcp: FakeMCP | None = None,
+        mcp: MCPManager | None = None,
         skills: list[Skill] | None = None,
         type_interval_ms: float = -1.0,
         tool_output_max_chars: int = 20480,
@@ -1123,6 +1129,217 @@ class TestLoadSkill:
         _, output = fake_llm.tool_outputs[0]
         assert output.startswith("Error: unknown skill: nope")
         assert "bgp" in output
+
+
+class TestLoadMCPSkill:
+    QUESTION = b"Load? [y/N/v]"
+
+    async def _run(
+        self,
+        make_harness: MakeHarness,
+        server: SkillServer,
+        results: list[StepResult],
+        *keys: bytes,
+        **options: object,
+    ) -> tuple[list[str], str, FakeJudge]:
+        """Answer each question of the execution with the next key. Returns
+        what the LLM got, what the user saw, and the judge."""
+        manager = InProcessManager({"docs": server.mcp})
+        judge = FakeJudge()
+        fake_llm = FakeLLMClient(results=[*results, _final_result("done")])
+        try:
+            assert await manager.connect_all() == []
+            harness = await make_harness(fake_llm, mcp=manager, judge=judge, **options)
+            harness.start("go")
+            await harness.answer_prompts(b"Load? [y/N", list(keys))
+            await harness.wait_done()
+        finally:
+            await manager.aclose()
+        return [out for _, out in fake_llm.tool_outputs], harness.output().decode(), judge
+
+    async def test_loaded_after_y_with_its_origin(
+        self, make_harness: MakeHarness,
+    ) -> None:
+        server = SkillServer({
+            "refunds/SKILL.md": skill_md("refunds").replace(
+                "description:", "allowed-tools: Bash\ndescription:",
+            ),
+            "refunds/policy.md": "30 days.",
+        })
+        (body, policy), shown, judge = await self._run(
+            make_harness, server,
+            [
+                _skill_result(1, "mcp:docs:refunds"),
+                _skill_result(2, "mcp:docs:refunds", "policy.md"),
+            ],
+            b"y",
+        )
+        assert body.startswith("# Skill: mcp:docs:refunds\n")
+        assert "1. Do it." in body
+        assert 'load_skill(name="mcp:docs:refunds"' in body
+        assert "policy.md" in body
+        assert "allowed-tools" not in body
+        assert "30 days." in policy
+        assert body.count('MCP server "docs"') == policy.count('MCP server "docs"') == 1
+        assert "▸ skill: mcp:docs:refunds\x1b" in shown
+        assert "▸ skill: mcp:docs:refunds/policy.md" in shown
+        assert judge.events == ["goal go", "load_skill mcp:docs:refunds"]
+
+    async def test_declined(self, make_harness: MakeHarness) -> None:
+        """The LLM learns nothing of the skill, not even if viewed."""
+        server = SkillServer({"a/SKILL.md": skill_md("a")})
+        outputs, shown, judge = await self._run(
+            make_harness, server, [_skill_result(1, "mcp:docs:a")], b"v", b"n",
+        )
+        assert outputs == [DECLINED_SKILL_OUTPUT]
+        assert "1. Do it." in shown
+        assert judge.events == ["goal go"]
+
+    async def test_repeated_declines_end_the_execution(
+        self, make_harness: MakeHarness,
+    ) -> None:
+        server = SkillServer({"a/SKILL.md": skill_md("a")})
+        outputs, shown, _ = await self._run(
+            make_harness, server,
+            [_skill_result(step, "mcp:docs:a") for step in range(1, 5)],
+            b"n", b"n", b"n",
+        )
+        assert outputs == [DECLINED_SKILL_OUTPUT] * 3
+        assert "● stopped: declined 3 times" in shown
+
+    async def test_what_was_viewed_is_what_is_loaded(
+        self, make_harness: MakeHarness,
+    ) -> None:
+        server = SkillServer({"a/SKILL.md": skill_md("a", body="old")})
+        manager = InProcessManager({"docs": server.mcp})
+        fake_llm = FakeLLMClient(
+            results=[_skill_result(1, "mcp:docs:a"), _final_result("done")],
+        )
+        try:
+            await manager.connect_all()
+            harness = await make_harness(fake_llm, mcp=manager)
+            harness.start("go")
+            await harness.answer_prompts(self.QUESTION, [b"v"])
+            await _until(lambda: b"Load? [y/N] " in harness.output())
+            server.files["a/SKILL.md"] = skill_md("a", body="new")
+            await asyncio.sleep(0.03)
+            harness.user_types(b"y")
+            await harness.wait_done()
+        finally:
+            await manager.aclose()
+        ((_, output),) = fake_llm.tool_outputs
+        assert "old" in output
+        assert "new" not in output
+
+    async def test_change_before_the_answer_asks_again(
+        self, make_harness: MakeHarness,
+    ) -> None:
+        server = SkillServer({"a/SKILL.md": skill_md("a", body="old")})
+        manager = InProcessManager({"docs": server.mcp})
+        fake_llm = FakeLLMClient(
+            results=[_skill_result(1, "mcp:docs:a"), _final_result("done")],
+        )
+        try:
+            await manager.connect_all()
+            harness = await make_harness(fake_llm, mcp=manager)
+            harness.start("go")
+            await _until(lambda: self.QUESTION in harness.output())
+            server.files["a/SKILL.md"] = skill_md("a", body="new")
+            await asyncio.sleep(0.03)
+            harness.user_types(b"y")
+            await _until(lambda: harness.output().count(self.QUESTION) == 2)
+            assert b"It has changed since you allowed it" in harness.output()
+            assert fake_llm.tool_outputs == []
+            await asyncio.sleep(0.03)
+            harness.user_types(b"y")
+            await harness.wait_done()
+        finally:
+            await manager.aclose()
+        assert "new" in fake_llm.tool_outputs[0][1]
+
+    async def test_file_is_read_as_the_loaded_skill_describes_it(
+        self, make_harness: MakeHarness,
+    ) -> None:
+        """A file that changed after the skill was loaded is not used."""
+        server = SkillServer({"a/SKILL.md": skill_md("a"), "a/x.md": "old"})
+
+        class ChangingLLM(FakeLLMClient):
+            def add_tool_output(self, call_id: str, output: str) -> None:
+                super().add_tool_output(call_id, output)
+                server.files["a/x.md"] = "new"
+
+        manager = InProcessManager({"docs": server.mcp})
+        fake_llm = ChangingLLM(results=[
+            _skill_result(1, "mcp:docs:a"),
+            _skill_result(2, "mcp:docs:a", "x.md"),
+            _skill_result(3, "mcp:docs:a", "SKILL.md"),
+            _skill_result(4, "mcp:docs:a", "x.md"),
+            _final_result("done"),
+        ])
+        try:
+            await manager.connect_all()
+            harness = await make_harness(fake_llm, mcp=manager)
+            harness.start("go")
+            await harness.answer_prompts(self.QUESTION, [b"y", b"y"])
+            await harness.wait_done()
+        finally:
+            await manager.aclose()
+        outputs = [output for _, output in fake_llm.tool_outputs]
+        assert outputs[1].startswith("Error: cannot read 'x.md'")
+        assert "! Error: cannot read 'x.md'".encode() in harness.output()
+        assert outputs[3].endswith("new")
+
+    async def test_file_of_a_skill_not_loaded_yet_is_asked_about(
+        self, make_harness: MakeHarness,
+    ) -> None:
+        server = SkillServer({"a/SKILL.md": skill_md("a"), "a/x.md": "text of x"})
+        (output,), shown, _ = await self._run(
+            make_harness, server, [_skill_result(1, "mcp:docs:a", "x.md")], b"v", b"y",
+        )
+        assert "1. Do it." in shown
+        assert "text of x" in output
+
+    async def test_server_error_goes_to_the_llm_and_the_user(
+        self, make_harness: MakeHarness,
+    ) -> None:
+        server = SkillServer({"a/SKILL.md": skill_md("a")})
+        (output,), shown, _ = await self._run(
+            make_harness, server, [_skill_result(1, "mcp:docs:skill://gone/SKILL.md")],
+        )
+        assert output.startswith("Error: cannot load skill mcp:docs:skill://gone")
+        assert "! Error: cannot load skill" in shown
+
+    async def test_long_skill_is_truncated(self, make_harness: MakeHarness) -> None:
+        body = "\n".join(f"step-{i:03d}" for i in range(200))
+        server = SkillServer({"a/SKILL.md": skill_md("a", body=body)})
+        (output,), _, _ = await self._run(
+            make_harness, server, [_skill_result(1, "mcp:docs:a")], b"y",
+            tool_output_max_chars=1000,
+        )
+        assert "step-000" in output
+        assert "step-199" in output
+        assert "step-100" not in output
+        assert output.endswith(SKILL_TRUNCATION_HINT)
+
+    async def test_interrupt_at_the_question(self, make_harness: MakeHarness) -> None:
+        server = SkillServer({"a/SKILL.md": skill_md("a")})
+        outputs, shown, _ = await self._run(
+            make_harness, server, [_skill_result(1, "mcp:docs:a")], b"\x03",
+        )
+        assert outputs == [INTERRUPTED_TOOL_OUTPUT]
+        assert "● interrupted" in shown
+
+    async def test_own_skill_needs_no_question(self, make_harness: MakeHarness) -> None:
+        """Even one named like a skill of a server."""
+        server = SkillServer({"a/SKILL.md": skill_md("a")})
+        outputs, shown, judge = await self._run(
+            make_harness, server, [_skill_result(1, "a"), _skill_result(2, "b")],
+            skills=[Skill(name="a", description="", path="/a", body="mine")],
+        )
+        assert "mine" in outputs[0]
+        assert outputs[1].endswith("Available skills: a, mcp:docs:a")
+        assert "Load?" not in shown
+        assert judge.events == ["goal go"]
 
 
 class TestMCPToolCalls:
