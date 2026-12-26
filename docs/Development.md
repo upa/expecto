@@ -35,6 +35,7 @@ End-to-end tests run a real expecto against llama.cpp's `llama-server` with a sm
 | `slash_commands` | commands to expecto itself, such as `/model` | `Terminal.md` |
 | `screen_buffer` | screen capture, new output | `Terminal.md` |
 | `style` | colors of expecto's own text | `Terminal.md` |
+| `markdown` | Markdown in the final answer | `Terminal.md` |
 | `executor` | execution loop | `Execution.md` |
 | `keys` | key notation of `send_keys` | `Execution.md` |
 | `settle` | settle detection | `Execution.md` |

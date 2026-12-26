@@ -113,6 +113,7 @@ scrollback_lines = 5000         # lines of terminal output kept for the agent
 text = "bright-black"           # the agent's answers, the commands it types, and other text from expecto
 query = "blue"                  # your query
 slash_command = "cyan"          # a command such as /model
+code = "cyan"                   # `code` in the agent's answers
 action = "yellow"               # ▸ what the agent is about to do
 notice = "green"                # the ● in notices and results (the rest uses the "text" color)
 problem = "red"                 # ! risks, warnings and errors

@@ -412,9 +412,12 @@ settle_ms = true
         config, warnings = _load_toml(
             tmp_path,
             '[color]\ntext = "#808080"\nquery = "white"\nslash_command = "blue"\n'
+            'code = "bright-green"\n'
             'action = "bright-red"\nnotice = "magenta"\nproblem = "black"\n',
         )
-        assert config.colors == Colors("38;2;128;128;128", "37", "34", "91", "35", "30")
+        assert config.colors == Colors(
+            "38;2;128;128;128", "37", "34", "92", "91", "35", "30",
+        )
         assert warnings == []
 
     def test_unusable_color_keeps_the_default(

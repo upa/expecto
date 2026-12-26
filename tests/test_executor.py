@@ -999,6 +999,18 @@ class TestStreamingFinalDisplay:
 
         assert _framed("Summary:\r\n\r\n- one") in harness.output()
 
+    async def test_markdown_is_rendered(self, make_harness: MakeHarness) -> None:
+        text = "It is **all right** and `done`"
+        fake_llm = StreamingFakeLLM(
+            results=[_final_result(text)], chunks=[[text[:12], text[12:]]],
+        )
+        harness = await make_harness(fake_llm)
+        harness.start("check")
+        await harness.wait_done()
+
+        shown = "It is \x1b[1mall right\x1b[22m and \x1b[36mdone\x1b[90m"
+        assert _framed(shown) in harness.output()
+
     async def test_interrupt_mid_stream_keeps_partial_text(self, make_harness: MakeHarness) -> None:
         """Ctrl-C during streaming keeps the partial text on screen, closes
         the gray, and shows the interrupted note on the next line."""
@@ -1012,7 +1024,7 @@ class TestStreamingFinalDisplay:
                 self, on_delta: Callable[[str], None] | None = None,
             ) -> StepResult:
                 assert on_delta is not None
-                on_delta("partial answer")
+                on_delta("partial **answer")
                 self.streamed.set()
                 await asyncio.Event().wait()
                 raise AssertionError("unreachable")
@@ -1026,7 +1038,7 @@ class TestStreamingFinalDisplay:
 
         out = harness.output()
         assert out.count(RULE) == 1
-        assert b"partial answer\x1b[0m" in out
+        assert b"partial **answer\x1b[0m" in out
         assert "\r\x1b[32m● \x1b[90minterrupted\x1b[0m".encode() in out
 
     async def test_narration_before_tool_call_is_closed(self, make_harness: MakeHarness) -> None:

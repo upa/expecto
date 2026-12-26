@@ -14,6 +14,7 @@ import pytest
 from expecto.style import (
     Colors,
     Mark,
+    code_sgr,
     fresh_line,
     mark_sgr,
     parse_color,
@@ -52,12 +53,14 @@ class TestParseColor:
 
 def test_each_kind_of_text_has_its_color() -> None:
     def shown() -> list[str]:
-        return [sgr(), query_sgr(), slash_command_sgr(), *map(mark_sgr, Mark)]
+        return [
+            sgr(), query_sgr(), slash_command_sgr(), code_sgr(), *map(mark_sgr, Mark),
+        ]
 
-    names = ("bright-black", "blue", "cyan", "yellow", "green", "red")
+    names = ("bright-black", "blue", "cyan", "cyan", "yellow", "green", "red")
     assert shown() == [f"\x1b[{parse_color(name)}m" for name in names]
-    set_colors(Colors("1", "2", "3", "4", "5", "6"))
-    assert shown() == [f"\x1b[{n}m" for n in range(1, 7)]
+    set_colors(Colors("1", "2", "3", "4", "5", "6", "7"))
+    assert shown() == [f"\x1b[{n}m" for n in range(1, 8)]
 
 
 class TestShow:

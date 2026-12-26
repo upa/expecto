@@ -24,6 +24,7 @@ from expecto.llm_client import (
     SendKeysParams,
     StepResult,
 )
+from expecto.markdown import MarkdownRenderer
 from expecto.mcp_client import (
     TOOL_NAME_PREFIX,
     MCPSkillError,
@@ -194,6 +195,7 @@ class _StreamingFinal:
 
     def __init__(self, stdout_fd: int) -> None:
         self._stdout_fd = stdout_fd
+        self._markdown = MarkdownRenderer()
         self._held = ""  # line feeds that more text may follow
         self.started = False
 
@@ -205,17 +207,28 @@ class _StreamingFinal:
             fd = self._stdout_fd
             start = f"\x1b8\x1b[J{fresh_line(fd)}{sgr()}{horizontal_rule(fd)}\r\n"
             write_all(fd, start.encode())
-        text = self._held + delta.replace("\r\n", "\n")
-        shown = text.rstrip("\n")
-        self._held = text[len(shown):]
-        # The outer tty is in raw mode (no ONLCR); normalize to "\r\n".
-        write_all(self._stdout_fd, shown.replace("\n", "\r\n").encode())
+        self._write(self._markdown.feed(delta.replace("\r\n", "\n")))
 
     def close(self) -> None:
         if self.started:
             self.started = False
+            self._write(self._markdown.flush())
             end = f"\r\n{horizontal_rule(self._stdout_fd)}\x1b[0m"
             write_all(self._stdout_fd, end.encode())
+
+    def interrupt(self) -> None:
+        """Leave the partial text on the screen: rewinding is unreliable
+        once it may have scrolled."""
+        if self.started:
+            self._write(self._markdown.flush())
+            write_all(self._stdout_fd, b"\x1b[0m")
+
+    def _write(self, text: str) -> None:
+        text = self._held + text
+        shown = text.rstrip("\n")
+        self._held = text[len(shown):]
+        # The outer tty is in raw mode (no ONLCR); normalize to "\r\n".
+        write_all(self._stdout_fd, shown.replace("\n", "\r\n").encode())
 
 
 class Executor:
@@ -359,10 +372,8 @@ class Executor:
                         )
                     raise
         except asyncio.CancelledError:
-            if stream is not None and stream.started:
-                # Keep the partially streamed text on screen (rewinding is
-                # unreliable once it may have scrolled); just end the gray.
-                write_all(self._stdout_fd, b"\x1b[0m")
+            if stream is not None:
+                stream.interrupt()
             # The child's echo of the Ctrl-C sent below goes to its own line.
             show(
                 self._stdout_fd, Mark.NOTICE, "interrupted",

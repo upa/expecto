@@ -26,6 +26,7 @@ class Colors:
     text: str = "90"  # bright-black, gray on most terminals
     query: str = "34"  # blue
     slash_command: str = "36"  # cyan
+    code: str = "36"  # cyan
     action: str = "33"  # yellow
     notice: str = "32"  # green
     problem: str = "31"  # red
@@ -80,6 +81,11 @@ def query_sgr() -> str:
 def slash_command_sgr() -> str:
     """The escape sequence for a command to expecto typed into the query line."""
     return f"\x1b[{_colors.slash_command}m"
+
+
+def code_sgr() -> str:
+    """The escape sequence for code in the agent's answer."""
+    return f"\x1b[{_colors.code}m"
 
 
 class Mark(StrEnum):
