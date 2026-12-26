@@ -91,7 +91,7 @@ class Mark(StrEnum):
 
 
 def mark_sgr(mark: Mark) -> str:
-    """The escape sequence for a line that begins with the mark."""
+    """The escape sequence for the mark."""
     params = {
         Mark.ACTION: _colors.action,
         Mark.NOTICE: _colors.notice,
@@ -103,9 +103,12 @@ def mark_sgr(mark: Mark) -> str:
 def show(
     fd: int, mark: Mark, text: str, *, start: str = "\r\n", end: str = "",
 ) -> None:
-    """Write text to the user's terminal, each line after the mark."""
-    lines = "\r\n".join(f"{mark} {line}" for line in text.splitlines())
-    write_all(fd, f"{start}{mark_sgr(mark)}{lines}\x1b[0m{end}".encode())
+    """Write text to the user's terminal, each line after the mark. The text
+    has the color of the mark, except in a notice."""
+    text_sgr = sgr() if mark is Mark.NOTICE else ""
+    prefix = f"{mark_sgr(mark)}{mark} {text_sgr}"
+    lines = "\r\n".join(prefix + line for line in text.splitlines())
+    write_all(fd, f"{start}{lines}\x1b[0m{end}".encode())
 
 
 def is_hidden(ch: str) -> bool:

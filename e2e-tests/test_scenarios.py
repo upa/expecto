@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import cast
 
-from conftest import QUERY_PROMPT, ExpectoSession, MakeExpecto
+from conftest import QUERY_PROMPT, ExpectoSession, MakeExpecto, notice
 
 # One LLM step takes a few seconds on CPU with the 0.6B model; 90s is
 # already generous, and it bounds how long a failing test can hang.
@@ -65,7 +65,7 @@ class TestSlashCommands:
 
         start = session.cursor()
         session.enter_query("/usage")
-        session.expect("● agent (".encode(), start=start)
+        session.expect(notice("agent ("), start=start)
         session.expect(b" tokens", start=start)
 
         start = session.cursor()
@@ -87,11 +87,11 @@ class TestSlashCommands:
         start = session.cursor()
         session.enter_query("/compact")
         session.expect(
-            "● compacted the conversation: ".encode(),
+            notice("compacted the conversation: "),
             timeout=LLM_TIMEOUT, start=start,
         )
         session.enter_query("/clear")
-        session.expect("● cleared the conversation".encode(), start=start)
+        session.expect(notice("cleared the conversation"), start=start)
 
         start = session.cursor()
         session.enter_query("Use the run_command tool to run: echo E2E_NEW")
@@ -111,7 +111,7 @@ class TestCancelDuringLLMStep:
         session.enter_query("Use the run_command tool to run: echo NEVER_RUN_MARKER")
         session.expect("⠋".encode(), timeout=60)
         session.send(b"\x03")  # Ctrl-C
-        session.expect("● interrupted".encode(), timeout=60)
+        session.expect(notice("interrupted"), timeout=60)
 
         # Passthrough is alive again.
         start = session.cursor()
@@ -164,7 +164,7 @@ class TestDestructiveConfirmation:
         answered = 1
         deadline = time.time() + LLM_TIMEOUT
         while not (
-            "● stopped: declined".encode() in session.output
+            notice("stopped: declined") in session.output
             or any(_final_response_logged(e) for e in session.read_log())
         ):
             assert time.time() < deadline, (
@@ -412,7 +412,7 @@ class TestMCP:
             description="tool result carrying the MCP marker",
         )
         session.enter_query("/mcps")
-        session.expect("● e2e.get_marker: ".encode())
+        session.expect(notice("e2e.get_marker: "))
 
     def test_mcp_skill_is_loaded_after_approval(self, make_expecto: MakeExpecto) -> None:
         """A skill of an MCP server is listed, shown on request, and loaded
@@ -427,7 +427,7 @@ class TestMCP:
         session.wait_prompt()
         session.enter_query("/skills")
         session.expect(
-            "● mcp:e2e:marker-skill: How to print the MCP skill marker.".encode(),
+            notice("mcp:e2e:marker-skill: How to print the MCP skill marker."),
         )
         session.enter_query(
             "Use the load_skill tool to load the skill named mcp:e2e:marker-skill, "
@@ -482,7 +482,7 @@ class TestSkills:
         assert "e2e-skill" in system
         assert "How to print the e2e skill marker." in system
         session.enter_query("/skills")
-        session.expect("● e2e-skill: How to print the e2e skill marker.".encode())
+        session.expect(notice("e2e-skill: How to print the e2e skill marker."))
 
 
 class TestCompaction:

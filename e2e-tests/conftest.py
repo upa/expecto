@@ -34,6 +34,11 @@ PROMPT = "e2e> "
 QUERY_PROMPT = b"\x1b[34m? \x1b[0m"
 
 
+def notice(text: str) -> bytes:
+    """A notice of expecto as the terminal receives it."""
+    return f"● \x1b[90m{text}".encode()
+
+
 @pytest.fixture(scope="session")
 def llama_server() -> Iterator[str]:
     """llama-server serving the bundled model; yields its base URL."""

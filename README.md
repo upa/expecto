@@ -114,7 +114,7 @@ text = "bright-black"           # the agent's answers, the commands it types, an
 query = "blue"                  # your query
 slash_command = "cyan"          # a command such as /model
 action = "yellow"               # ▸ what the agent is about to do
-notice = "green"                # ● notices and results
+notice = "green"                # the ● in notices and results (the rest uses the "text" color)
 problem = "red"                 # ! risks, warnings and errors
 
 [agent]

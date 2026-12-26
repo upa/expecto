@@ -123,22 +123,22 @@ class TestLoadEnv:
 
 class TestStatus:
     @pytest.mark.parametrize(
-        ("write", "color", "line"),
+        ("write", "line"),
         [
-            (status, 32, "● expecto: hello"),
-            (warn, 31, "! expecto: warning: hello"),
-            (fail, 31, "! expecto: error: hello"),
+            (status, "\x1b[32m● \x1b[90mexpecto: hello"),
+            (warn, "\x1b[31m! expecto: warning: hello"),
+            (fail, "\x1b[31m! expecto: error: hello"),
         ],
     )
     def test_marked_on_a_terminal_only(
-        self, write: Callable[[str], None], color: int, line: str,
-        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+        self, write: Callable[[str], None], line: str,
+        monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
     ) -> None:
         write("hello")
-        assert capsys.readouterr().err == line[2:] + "\n"
+        assert capfd.readouterr().err == line[line.index("expecto"):] + "\n"
         monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
         write("hello")
-        assert capsys.readouterr().err == f"\x1b[{color}m{line}\x1b[0m\n"
+        assert capfd.readouterr().err == f"{line}\x1b[0m\n"
 
 
 class TestStartupErrors:

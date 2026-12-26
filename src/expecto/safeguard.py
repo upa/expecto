@@ -149,24 +149,17 @@ def _colored(lines: list[_Line]) -> str:
     ) + "\x1b[0m"
 
 
-def _skill_lines(skill: MCPSkill, text: str) -> list[_Line]:
-    """The whole SKILL.md and the names of the other files, as shown."""
-    lines = [
+def _skill_lines(text: str) -> list[_Line]:
+    """The whole SKILL.md, as shown."""
+    return [
         _Line(_visible(line.expandtabs(4)))
         for line in text.strip().replace("\r\n", "\n").split("\n")
     ]
-    if skill.files:
-        files = ", ".join(
-            f"{_visible(path)} ({size} bytes)" for path, size in skill.files.items()
-        )
-        count = len(skill.files)
-        lines += [
-            _Line(""),
-            _marked(
-                Mark.NOTICE, f"{count} more file{'s' if count > 1 else ''}: {files}",
-            ),
-        ]
-    return lines
+
+
+def _other_files(files: dict[str, int]) -> str:
+    names = ", ".join(f"{_visible(path)} ({size} bytes)" for path, size in files.items())
+    return f"{len(files)} more file{'s' if len(files) > 1 else ''}: {names}"
 
 
 class _CommandPreview:
@@ -428,9 +421,13 @@ class Safeguard:
                 self._write_lines([_Line("v"), _Line("")])
                 async with spinner(self._stdout_fd):
                     text = await read()
-                self._write_lines(
-                    [*_skill_lines(skill, text), _Line(""), _Line("Load? [y/N] ")],
-                )
+                self._write_lines(_skill_lines(text))
+                if skill.files:
+                    show(
+                        self._stdout_fd, Mark.NOTICE, _other_files(skill.files),
+                        start="\r\n\r\n",
+                    )
+                self._write_lines([_Line(""), _Line(""), _Line("Load? [y/N] ")])
                 await asyncio.sleep(KEY_GUARD_S)
                 answer = await self._next_answer((b"y", b"n"), enter=b"n")
             self._write_lines([_Line(answer.decode())])

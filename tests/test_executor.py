@@ -593,7 +593,7 @@ class TestExecution:
         await harness.wait_done()
 
         assert fake_llm.step_count == 1
-        assert "● interrupted".encode() in harness.output()
+        assert "● \x1b[90minterrupted".encode() in harness.output()
 
     async def test_ctrl_c_during_llm_call(self, make_harness: MakeHarness) -> None:
         """Ctrl-C while the LLM call is in flight cancels the request
@@ -626,7 +626,7 @@ class TestExecution:
 
         assert harness.pty_written == [b"\n"]  # no command was injected
         assert fake_llm.was_cancelled  # the in-flight call was truly cancelled
-        assert "● interrupted".encode() in harness.output()
+        assert "● \x1b[90minterrupted".encode() in harness.output()
 
     async def test_thinking_indicator(self, make_harness: MakeHarness) -> None:
         """The spinner's first frame is shown while the LLM call is in flight."""
@@ -888,7 +888,7 @@ class TestTypingInterval:
         harness.user_types(b"\x03")
         await harness.wait_done()
 
-        assert "● interrupted".encode() in harness.output()
+        assert "● \x1b[90minterrupted".encode() in harness.output()
         typed = harness.pty_written.count(b"x")
         assert 2 <= typed < len(command)
         assert len(fake_llm.tool_outputs) == 1
@@ -1022,7 +1022,7 @@ class TestStreamingFinalDisplay:
         out = harness.output()
         assert b"[partial answer" in out
         assert b"partial answer\x1b[0m" in out
-        assert "\r\x1b[32m● interrupted\x1b[0m".encode() in out
+        assert "\r\x1b[32m● \x1b[90minterrupted\x1b[0m".encode() in out
 
     async def test_narration_before_tool_call_is_closed(self, make_harness: MakeHarness) -> None:
         """Text streamed in a response that also carries a tool call is
@@ -1205,7 +1205,7 @@ class TestLoadMCPSkill:
             b"n", b"n", b"n",
         )
         assert outputs == [DECLINED_SKILL_OUTPUT] * 3
-        assert "● stopped: declined 3 times" in shown
+        assert "● \x1b[90mstopped: declined 3 times" in shown
 
     async def test_what_was_viewed_is_what_is_loaded(
         self, make_harness: MakeHarness,
@@ -1327,7 +1327,7 @@ class TestLoadMCPSkill:
             make_harness, server, [_skill_result(1, "mcp:docs:a")], b"\x03",
         )
         assert outputs == [INTERRUPTED_TOOL_OUTPUT]
-        assert "● interrupted" in shown
+        assert "● \x1b[90minterrupted" in shown
 
     async def test_own_skill_needs_no_question(self, make_harness: MakeHarness) -> None:
         """Even one named like a skill of a server."""
@@ -1398,7 +1398,7 @@ class TestMCPToolCalls:
 
         assert [c for c, _ in fake_llm.tool_outputs] == ["call_1"]
         assert "interrupted" in fake_llm.tool_outputs[0][1]
-        assert "● interrupted".encode() in harness.output()
+        assert "● \x1b[90minterrupted".encode() in harness.output()
 
 
 class TestTruncateMiddle:
@@ -1563,7 +1563,7 @@ class TestRunCommandReview:
 
         assert fake_llm.step_count == 5
         assert len(fake_llm.tool_outputs) == 5
-        assert "● stopped: declined 3 times".encode() in harness.output()
+        assert "● \x1b[90mstopped: declined 3 times".encode() in harness.output()
 
     async def test_delay_runs_without_an_answer(self, make_harness: MakeHarness) -> None:
         fake_llm = FakeLLMClient(results=[
@@ -1631,7 +1631,7 @@ class TestRunCommandReview:
         await harness.wait_done()
 
         assert harness.pty_written == [b"\n"]
-        assert "● interrupted".encode() in harness.output()
+        assert "● \x1b[90minterrupted".encode() in harness.output()
         assert "interrupted" in fake_llm.tool_outputs[0][1]
         assert judge.events[-1] == "commands interrupted by the user after 0 of 1"
 
@@ -1646,7 +1646,7 @@ class TestRunCommandReview:
         await harness.wait_done()
 
         assert b"reload\n" not in harness.pty_written
-        assert "● interrupted".encode() in harness.output()
+        assert "● \x1b[90minterrupted".encode() in harness.output()
 
     async def test_other_tools_are_recorded_as_events(
         self, make_harness: MakeHarness,
@@ -1869,7 +1869,7 @@ class TestConversationIntegrity:
         await _until(lambda: b"sleep 100\n" in harness.pty_written)
         harness.user_types(b"\x03")
         await harness.wait_done()
-        assert "● interrupted".encode() in harness.output()
+        assert "● \x1b[90minterrupted".encode() in harness.output()
 
         assert len(fake_llm.tool_outputs) == 1
         call_id, output = fake_llm.tool_outputs[0]

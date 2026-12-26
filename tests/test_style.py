@@ -73,7 +73,14 @@ class TestShow:
     def test_marks_each_line(self, fds: tuple[int, int]) -> None:
         master, slave = fds
         show(slave, Mark.PROBLEM, "one\ntwo", end="\r\n")
-        assert os.read(master, 4096) == b"\r\n\x1b[31m! one\r\n! two\x1b[0m\r\n"
+        assert os.read(master, 4096) == b"\r\n\x1b[31m! one\r\n\x1b[31m! two\x1b[0m\r\n"
+
+    def test_only_the_mark_of_a_notice_is_colored(self, fds: tuple[int, int]) -> None:
+        master, slave = fds
+        show(slave, Mark.NOTICE, "one\ntwo")
+        assert os.read(master, 4096).decode() == (
+            "\r\n\x1b[32m● \x1b[90mone\r\n\x1b[32m● \x1b[90mtwo\x1b[0m"
+        )
 
     @pytest.mark.parametrize(
         ("before", "row"),
