@@ -4,7 +4,6 @@ import asyncio
 import enum
 import math
 import os
-import re
 import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
@@ -39,36 +38,17 @@ KEY_GUARD_S = 0.3
 _REASON_MAX_CHARS = 400
 _ERROR_MAX_CHARS = 120
 
-# Signs that a program waits for input, matched against the line the cursor
-# is on. The next command would be taken as the answer. The list need not be
-# complete.
-_INPUT_PROMPT_PATTERNS: list[str] = [
-    r"\b(password|passphrase|passcode)\b[^:]*:\s*$",
-    r"[\[(]\s*y(es)?\s*/\s*n(o)?\b[^\])]*[\])]",
-    r"\[confirm\]",
-    r"-+\s*\(?more\b.*-+",
-    r"^\(END\)",
-    r"^>\s*$",
-]
 
-_INPUT_PROMPTS = re.compile("|".join(_INPUT_PROMPT_PATTERNS), re.IGNORECASE)
-
-
-def waits_for_input(cursor_line: str) -> bool:
-    return _INPUT_PROMPTS.search(cursor_line) is not None
-
-
-def check_commands(commands: list[str]) -> str | None:
-    """Why these commands cannot be typed as reviewed, or None."""
-    if not commands:
-        return "the list of commands is empty"
-    for command in commands:
-        for ch in command:
-            if ch != "\n" and unicodedata.category(ch) == "Cc":
-                return (
-                    f"control character U+{ord(ch):04X} in {command!r}: only "
-                    "line feeds are allowed in commands"
-                )
+def check_command(command: str) -> str | None:
+    """Why this command cannot be typed as reviewed, or None."""
+    if not command.strip():
+        return "the command is empty"
+    for ch in command:
+        if ch != "\n" and unicodedata.category(ch) == "Cc":
+            return (
+                f"control character U+{ord(ch):04X} in {command!r}: only "
+                "line feeds are allowed in a command"
+            )
     return None
 
 
@@ -163,23 +143,21 @@ def _other_files(files: dict[str, int]) -> str:
 
 
 class _CommandPreview:
-    """Commands awaiting the user's decision, listed below the cursor's
-    line with a footer. The list stays on the screen; only the footer's
+    """A command awaiting the user's decision, shown below the cursor's
+    line with a footer. It stays on the screen; only the footer's
     last line changes while the user decides."""
 
-    def __init__(self, stdout_fd: int, commands: list[str]) -> None:
+    def __init__(self, stdout_fd: int, command: str) -> None:
         self._stdout_fd = stdout_fd
-        self._lines: list[_Line] = []
-        for command in commands:
-            first, *rest = command.split("\n")
-            self._lines.append(_marked(Mark.ACTION, _visible(first)))
-            self._lines.extend(
-                _Line("  " + _visible(line), Mark.ACTION) for line in rest
-            )
+        first, *rest = command.split("\n")
+        self._lines: list[_Line] = [
+            _marked(Mark.ACTION, _visible(first)),
+            *(_Line("  " + _visible(line), Mark.ACTION) for line in rest),
+        ]
         self._last_line = ""
 
     def fits(self, footer: list[_Line]) -> bool:
-        """Whether the whole list and this footer show at once."""
+        """Whether the whole command and this footer show at once."""
         screen_rows, cols = self._screen_size()
         return sum(_rows(line.text, cols) for line in self._lines + footer) <= screen_rows
 
@@ -196,7 +174,7 @@ class _CommandPreview:
         self._write("", [_Line(answer)])
 
     def end_line(self) -> None:
-        """Move to a new line, if the list has been drawn."""
+        """Move to a new line, if the command has been drawn."""
         if self._last_line:
             write_all(self._stdout_fd, b"\r\n")
 
@@ -212,7 +190,7 @@ class _CommandPreview:
 
 
 class Decision(enum.Enum):
-    RUN_UNSHOWN = "run without having shown the commands"
+    RUN_UNSHOWN = "run without having shown the command"
     RUN = "run"
     DECLINE = "decline"
 
@@ -220,17 +198,15 @@ class Decision(enum.Enum):
 class CommandReviewer(Protocol):
     """The judge, as seen by the Safeguard."""
 
-    async def review(
-        self, commands: list[str], terminal_line: str,
-    ) -> CommandReview: ...
+    async def review(self, command: str, terminal_line: str) -> CommandReview: ...
 
 
 class Safeguard:
-    """Decides whether reviewed commands may be typed (docs/Execution.md §6)
+    """Decides whether a reviewed command may be typed (docs/Execution.md §6)
     and whether a skill from an MCP server may be loaded (docs/Skills.md §3).
 
-    Commands that are not read-only are listed on the terminal, and the
-    list stays there. The child's output is held back until the decision,
+    A command that is not read-only is shown on the terminal and stays
+    there. The child's output is held back until the decision,
     so nothing disturbs the countdown."""
 
     def __init__(
@@ -255,13 +231,13 @@ class Safeguard:
         # The content of each allowed skill, by server and URI.
         self._allowed_skills: dict[tuple[str, str], frozenset[tuple[str, str]]] = {}
 
-    async def approve(self, commands: list[str]) -> Decision:
-        """Decide whether to type the commands. Ctrl-C arrives as
+    async def approve(self, command: str) -> Decision:
+        """Decide whether to type the command. Ctrl-C arrives as
         cancellation."""
-        preview = _CommandPreview(self._stdout_fd, commands)
+        preview = _CommandPreview(self._stdout_fd, command)
         self._relay.pause_pty()
         try:
-            decision = await self._decide(commands, preview)
+            decision = await self._decide(command, preview)
             if decision is Decision.DECLINE:
                 preview.end_line()
             return decision
@@ -271,17 +247,17 @@ class Safeguard:
         finally:
             self._relay.resume_pty()
 
-    async def _decide(self, commands: list[str], preview: _CommandPreview) -> Decision:
+    async def _decide(self, command: str, preview: _CommandPreview) -> Decision:
         level = self._confirm_level
         if level == "never":
             return await self._confirm(preview, [], needs_yes=False)
 
-        matched = next(filter(None, map(self._dangerous_matcher.match, commands)), None)
+        matched = self._dangerous_matcher.match(command)
         storable: str | None = None
         try:
             async with spinner(self._stdout_fd):
                 review = await self._judge.review(
-                    commands, self._screen.get_cursor_line(),
+                    command, self._screen.get_cursor_line(),
                 )
         except JudgeError as exc:
             cause = one_line(str(exc), _ERROR_MAX_CHARS)
@@ -304,17 +280,14 @@ class Safeguard:
                 ),
             ]
             needs_yes = RISK_LEVELS.index(risk) >= RISK_LEVELS.index(level)
-            if (
-                needs_yes and risk == "unknown"
-                and len(commands) == 1 and "\n" not in commands[0]
-            ):
-                storable = commands[0]
-                needs_yes = not self._approvals.allows(storable)
+            if needs_yes and risk == "unknown" and "\n" not in command:
+                storable = command
+                needs_yes = not self._approvals.allows(command)
         if matched is not None:
             pattern = one_line(matched, _REASON_MAX_CHARS)
             notes.append(_marked(Mark.PROBLEM, f"Matched dangerous pattern: {pattern}"))
 
-        # A list too long to be shown at once needs an answer.
+        # A command too long to be shown at once needs an answer.
         countdown = _Line(self._countdown_line(self._confirm_delay_s))
         if not preview.fits([*notes, _Line(""), countdown]):
             needs_yes = True
@@ -333,8 +306,8 @@ class Safeguard:
         needs_yes: bool,
         storable: str | None = None,
     ) -> Decision:
-        """Show the commands and wait for an answer. Unless needs_yes, they
-        run after the delay. storable is the command that may be allowed
+        """Show the command and wait for an answer. Unless needs_yes, it
+        runs after the delay. storable is the command that may be allowed
         beyond this once, None when nothing may."""
         if not needs_yes:
             answer = await self._count_down(preview, notes)
@@ -357,7 +330,7 @@ class Safeguard:
     async def _count_down(
         self, preview: _CommandPreview, notes: list[_Line],
     ) -> bytes | None:
-        """Show the commands and the countdown. Returns the user's answer,
+        """Show the command and the countdown. Returns the user's answer,
         or None when the delay is over without one."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._confirm_delay_s
@@ -377,7 +350,7 @@ class Safeguard:
                 return answer
             # Not only the space key pauses the countdown, but any key
             # without another meaning: whoever presses one in a hurry wants
-            # the commands not to run.
+            # the command not to run.
             preview.replace_last_line("Approve? [Y/n] (paused) ")
             return await self._next_answer((b"y", b"n"), enter=b"y")
         preview.replace_last_line("Approve? [Y/n] (no answer, running)")

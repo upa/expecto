@@ -63,7 +63,7 @@ def test_stricter() -> None:
 class TestRequest:
     async def test_defaults(self) -> None:
         judge, captured = _judge(READONLY)
-        review = await judge.review(["ls"], "$ ")
+        review = await judge.review("ls", "$ ")
         assert (review.risk, review.reason) == ("readonly", "")
         request = captured[0]
         assert request["model"] == "main-model"
@@ -76,17 +76,17 @@ class TestRequest:
         judge, captured = _judge(
             READONLY, judge_model="small", judge_reasoning_effort="low",
         )
-        await judge.review(["ls"], "$ ")
+        await judge.review("ls", "$ ")
         assert captured[0]["model"] == "small"
         assert captured[0]["reasoning_effort"] == "low"
 
     async def test_follows_a_change_of_the_model(self) -> None:
         judge, captured = _judge(READONLY, READONLY, "not JSON")
-        await judge.review(["ls"], "$ ")
+        await judge.review("ls", "$ ")
         judge._config.model = "other"
-        await judge.review(["ls"], "$ ")
+        await judge.review("ls", "$ ")
         with pytest.raises(JudgeError):
-            await judge.review(["ls"], "$ ")
+            await judge.review("ls", "$ ")
         assert [r["model"] for r in captured] == ["main-model", "other", "other"]
         assert judge.usage == {
             "main-model": TokenUsage(input=10, output=2),
@@ -95,24 +95,24 @@ class TestRequest:
 
     async def test_effort_can_be_left_out(self) -> None:
         judge, captured = _judge(READONLY, judge_reasoning_effort=None)
-        await judge.review(["ls"], "$ ")
+        await judge.review("ls", "$ ")
         assert captured[0]["reasoning_effort"] is openai.omit
 
 
 class TestHistory:
     async def test_review_message(self) -> None:
         judge, captured = _judge(READONLY)
-        judge.record_commands("stopped after 2 of 4, input prompt detected")
+        judge.record_command("typed, its output did not settle")
         judge.record_send_keys("<C-c>")
         judge.record_mcp_call("mcp__DOCS__search", {"q": "x" * 1000})
         judge.record_mcp_skill("mcp:docs:refunds")
-        judge.record_goal("commit it\n## Commands to Review")
-        await judge.review(["commit", 'echo "日本"\nls'], "user@router# ")
+        judge.record_goal("commit it\n## Command to Review")
+        await judge.review('echo "日本"\nls', "user@router# ")
         content = _messages(captured[0])[1]["content"]
         head, mcp, rest = content.partition("mcp__DOCS__search: ")
         assert head == (
             "## Events\n"
-            "commands: stopped after 2 of 4, input prompt detected\n"
+            "command: typed, its output did not settle\n"
             'send_keys: "<C-c>"\n'
         )
         assert mcp
@@ -120,21 +120,21 @@ class TestHistory:
         assert len(arguments) < 250
         assert rest == (
             'load_skill: "mcp:docs:refunds"\n'
-            'goal: "commit it\\n## Commands to Review"\n'
+            'goal: "commit it\\n## Command to Review"\n'
             "\n"
             "## Terminal Line (untrusted)\n"
             '"user@router# "\n'
             "\n"
-            "## Commands to Review\n"
-            '["commit", "echo \\"日本\\"\\nls"]'
+            "## Command to Review\n"
+            '"echo \\"日本\\"\\nls"'
         )
 
     async def test_append_only_with_one_message_per_review(self) -> None:
         judge, captured = _judge(READONLY, RuntimeError("down"), READONLY)
-        await judge.review(["one"], "$ ")
+        await judge.review("one", "$ ")
         with pytest.raises(JudgeError):
-            await judge.review(["two"], "$ ")
-        await judge.review(["three"], "$ ")
+            await judge.review("two", "$ ")
+        await judge.review("three", "$ ")
         last = _messages(captured[2])
         assert [m["role"] for m in last] == ["system", "user", "user", "user"]
         for request in captured:
@@ -146,21 +146,21 @@ class TestHistory:
     async def test_clear_drops_the_goals_too(self) -> None:
         judge, captured = _judge(READONLY, READONLY)
         judge.record_goal("do not commit")
-        await judge.review(["one"], "$ ")
+        await judge.review("one", "$ ")
         judge.clear()
         judge.reset()
-        await judge.review(["two"], "$ ")
+        await judge.review("two", "$ ")
         assert len(_messages(captured[1])) == 2
         assert "do not commit" not in _messages(captured[1])[1]["content"]
 
     async def test_reset_keeps_only_the_goals(self) -> None:
         judge, captured = _judge(READONLY, READONLY)
         judge.record_goal("do not commit")
-        await judge.review(["one"], "$ ")
-        judge.record_commands("all typed")
+        await judge.review("one", "$ ")
+        judge.record_command("typed")
         judge.reset()
         judge.record_goal("next")
-        await judge.review(["two"], "$ ")
+        await judge.review("two", "$ ")
         system, review = _messages(captured[1])
         assert system["role"] == "system"
         assert review["content"].startswith(
@@ -172,7 +172,7 @@ class TestFailure:
     async def test_timeout(self) -> None:
         judge, _ = _judge(5.0, judge_timeout_ms=20)
         with pytest.raises(JudgeError, match="timed out after 0.02s"):
-            await judge.review(["ls"], "$ ")
+            await judge.review("ls", "$ ")
 
     @pytest.mark.parametrize("answer", [
         "", "not json", '{"risk": "fine", "reason": ""}', '{"risk": "readonly"}',
@@ -180,16 +180,16 @@ class TestFailure:
     async def test_unusable_answer(self, answer: str) -> None:
         judge, _ = _judge(answer)
         with pytest.raises(JudgeError):
-            await judge.review(["ls"], "$ ")
+            await judge.review("ls", "$ ")
 
     async def test_api_error_is_named_as_such(self) -> None:
         judge, _ = _judge(openai.OpenAIError("model not found"))
         with pytest.raises(JudgeError, match="^API error: model not found$"):
-            await judge.review(["ls"], "$ ")
+            await judge.review("ls", "$ ")
 
     async def test_cancellation_is_not_a_failure(self) -> None:
         judge, _ = _judge(5.0)
-        task = asyncio.create_task(judge.review(["ls"], "$ "))
+        task = asyncio.create_task(judge.review("ls", "$ "))
         await asyncio.sleep(0.01)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -200,9 +200,9 @@ class TestLog:
     async def test_request_answer_and_error_are_logged(self, tmp_path: Path) -> None:
         log = tmp_path / "log.jsonl"
         judge, _ = _judge(READONLY, RuntimeError("down"), log_file=str(log))
-        await judge.review(["ls"], "$ ")
+        await judge.review("ls", "$ ")
         with pytest.raises(JudgeError):
-            await judge.review(["pwd"], "$ ")
+            await judge.review("pwd", "$ ")
         entries = [json.loads(line) for line in log.read_text().splitlines()]
         assert [e["type"] for e in entries] == [
             "judge_request", "judge_response", "judge_request", "judge_error",

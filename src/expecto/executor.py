@@ -29,7 +29,7 @@ from expecto.mcp_client import (
     MCPSkillError,
     MCPSkillMismatchError,
 )
-from expecto.safeguard import Decision, check_commands, waits_for_input
+from expecto.safeguard import Decision, check_command
 from expecto.settle import SettleResult
 from expecto.skills import (
     SKILL_FILE,
@@ -54,9 +54,9 @@ T = TypeVar("T")
 MAX_DECLINES = 3
 
 DECLINED_TOOL_OUTPUT = (
-    "The commands were not executed: the user declined to run them. "
+    "The command was not executed: the user declined to run it. "
     "Take a different approach, or stop calling tools and explain why the "
-    "goal cannot be achieved without them."
+    "goal cannot be achieved without it."
 )
 
 DECLINED_SKILL_OUTPUT = (
@@ -122,19 +122,6 @@ def _truncation_note(text: str, hint: str = "") -> str:
     return f"{note} {hint}" if hint else note
 
 
-def _join_outputs(outputs: list[str]) -> str:
-    """The outputs of consecutive commands as one text. Each one ends with
-    the prompt that the echo of the next command continues, so that line
-    is shown only once."""
-    lines: list[str] = []
-    for output in outputs:
-        new = output.split("\n")
-        if lines and new[0].startswith(lines[-1]):
-            lines.pop()
-        lines.extend(new)
-    return "\n".join(lines)
-
-
 class MCPCaller(Protocol):
     """The MCP servers, as seen by the Executor."""
 
@@ -188,7 +175,7 @@ class ReviewEvents(Protocol):
 
     def record_goal(self, goal: str) -> None: ...
 
-    def record_commands(self, status: str) -> None: ...
+    def record_command(self, status: str) -> None: ...
 
     def record_send_keys(self, keys: str) -> None: ...
 
@@ -467,21 +454,20 @@ class Executor:
             return
 
         if isinstance(call.params, RunCommandParams):
-            await self._run_commands(call.call_id, call.params.commands)
+            await self._run_command(call.call_id, call.params.command)
             return
 
         await self._run_send_keys(call.call_id, call.params)
 
-    async def _run_commands(self, call_id: str, commands: list[str]) -> None:
-        """Have the commands approved, then type them one by one."""
-        error = check_commands(commands)
+    async def _run_command(self, call_id: str, command: str) -> None:
+        """Have the command approved, then type it."""
+        error = check_command(command)
         if error is not None:
             self._llm.add_tool_output(call_id, f"Error: {error}")
             return
 
-        total = len(commands)
         try:
-            decision = await self._safeguard.approve(commands)
+            decision = await self._safeguard.approve(command)
             if decision is Decision.RUN and not self._nudge_pending:
                 # Only the user's screen moves to a new line. A newline for
                 # the child, as in _nudge_prompt, could confirm something:
@@ -494,52 +480,35 @@ class Executor:
             if decision is not Decision.DECLINE:
                 await self._nudge_prompt()
         except asyncio.CancelledError:
-            self._judge.record_commands(
-                f"interrupted by the user after 0 of {total}",
-            )
+            self._judge.record_command("interrupted by the user before it was typed")
             self._llm.add_tool_output(call_id, INTERRUPTED_TOOL_OUTPUT)
             raise
         if decision is Decision.DECLINE:
             self._declines += 1
-            self._judge.record_commands("declined by the user")
+            self._judge.record_command("declined by the user")
             self._llm.add_tool_output(call_id, DECLINED_TOOL_OUTPUT)
             return
         self._declines = 0
 
-        outputs: list[str] = []
-        mark = self._screen.mark()
-        count = 0
-        reason: str | None = None
-        settled = True
         self._typed = True
+        mark = self._screen.mark()
         try:
-            for count, command in enumerate(commands, start=1):
-                mark = self._screen.mark()
-                settled = await self._type_command(command)
-                outputs.append(self._screen.get_text_since(mark))
-                if not settled:
-                    reason = "output did not settle"
-                elif waits_for_input(self._screen.get_cursor_line()):
-                    reason = "input prompt detected"
-                if reason is not None:
-                    break
+            settled = await self._type_command(command)
         except asyncio.CancelledError:
-            outputs.append(self._screen.get_text_since(mark))
-            status = f"interrupted by the user after {count} of {total}"
-            self._judge.record_commands(status)
+            self._judge.record_command("interrupted by the user")
             self._llm.add_tool_output(
                 call_id,
-                self._command_result(outputs, status)
-                + "\n[Note] Ctrl-C was sent to the terminal.",
+                self._command_result(self._screen.get_text_since(mark))
+                + "\n[Note] The user interrupted the task: "
+                "Ctrl-C was sent to the terminal.",
             )
             raise
 
-        status = "all typed" if count == total else f"stopped after {count} of {total}"
-        if reason is not None:
-            status += f", {reason}"
-        self._judge.record_commands(status)
-        result = self._command_result(outputs, status)
-        if not settled:
+        result = self._command_result(self._screen.get_text_since(mark))
+        if settled:
+            self._judge.record_command("typed")
+        else:
+            self._judge.record_command("typed, its output did not settle")
             result += self._unsettled_note()
         self._llm.add_tool_output(call_id, result)
 
@@ -613,12 +582,10 @@ class Executor:
                 await asyncio.sleep(delay)
             self._write_to_pty(unit)
 
-    def _command_result(self, outputs: list[str], status: str) -> str:
-        """The run_command tool result: the new output the commands
-        produced and how far they ran."""
-        text = _join_outputs(outputs)
+    def _command_result(self, text: str) -> str:
+        """The run_command tool result: the new output of the command."""
         shown = _truncate_middle(text, self._tool_output_max_chars)
-        result = f"## Terminal Output\n```\n{shown}\n```\n[Commands] {status}"
+        result = f"## Terminal Output\n```\n{shown}\n```"
         if shown != text:
             result += _truncation_note(text, COMMAND_TRUNCATION_HINT)
         return result

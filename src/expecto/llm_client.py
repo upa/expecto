@@ -37,8 +37,8 @@ such as a router or switch) to achieve the user's goal.
 - You assist with a sequence of tasks in one terminal session. Each new \
 goal message may include the terminal output produced since the previous \
 task (e.g. commands the user ran by hand).
-- Use the run_command tool to execute commands in the terminal, in order. It \
-returns the new terminal output and how many of the commands were typed.
+- Use the run_command tool to execute a command in the terminal. It returns \
+the new terminal output.
 - Use the send_keys tool to type raw keystrokes into the terminal: plain \
 text plus special keys in angle-bracket notation (<CR>, <Esc>, <Tab>, \
 <Up>, <C-c>, ...). Use it to interrupt a long-running command (<C-c>), \
@@ -53,8 +53,8 @@ program: an editor (vim, emacs, nano), a shell, or a prompt. A line break \
 in the keys string is also typed as Enter. Backslash escapes such as \
 "\\n" are NOT interpreted: they are typed as a backslash and a letter.
 - Call one tool at a time: review each result before deciding the next action.
-- Commands are reviewed before they run, and the user may decline them. \
-When that happens, do not send the same commands again: take a different \
+- Each command is reviewed before it runs, and the user may decline it. \
+When that happens, do not send the same command again: take a different \
 approach, or stop and explain.
 - If you are not sure what environment the CLI is running on (which OS, or \
 which router/switch product, etc.), first run a command that reveals it \
@@ -181,7 +181,7 @@ class HandoffSummary(BaseModel):
 
 
 class RunCommandParams(BaseModel):
-    commands: list[str]
+    command: str
 
 
 class SendKeysParams(BaseModel):
@@ -234,36 +234,35 @@ TOOLS: list[ChatCompletionFunctionToolParam] = [
         "function": {
             "name": "run_command",
             "description": (
-                "Execute commands in the user's terminal, one by one in order. "
-                "Each is typed followed by Enter, and the next one is typed "
-                "after the output settles. Returns the new terminal output and "
-                "how far the commands ran. A command is typed even if the one "
-                "before it failed, but the remaining commands are not typed if "
-                "a command appears to be waiting for input. The commands "
-                "are reviewed as a whole before any of them runs, and the user "
-                "may decline them."
+                "Execute one command in the user's terminal: it is typed, "
+                "followed by Enter. Returns the new terminal output once the "
+                "output settles. The command is reviewed before it runs, and "
+                "the user may decline it."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "commands": {
-                        "type": "array",
-                        "items": {"type": "string"},
+                    "command": {
+                        "type": "string",
                         "description": (
-                            "The commands, in the syntax of the target system. "
-                            "Each item is one complete command line including "
-                            'its arguments, e.g. ["ls -l /tmp", "df -h"]. '
-                            "Group commands that form one change. Put a command "
-                            "that moves to another target, such as ssh, last. "
-                            "Put a command that makes a change permanent (such "
-                            "as commit) in a separate call, after the result of "
-                            "the change can be reviewed. In a shell, join "
-                            "commands that depend on each other with &&. Control "
-                            "characters other than line feeds are rejected."
+                            "The command, in the syntax of the target system: "
+                            "one complete command line including its "
+                            'arguments, e.g. "ls -l /tmp". In a shell, join '
+                            "commands that depend on each other with &&. Use "
+                            "line feeds only in a here-document, or to enter "
+                            "the configuration lines of one change on a "
+                            "network device. The lines are typed without "
+                            "looking at the output in between, so none but the "
+                            "last may ask for input or move to another target, "
+                            "as ssh does. Put a command that makes a change "
+                            "permanent (such as commit) in a separate call, "
+                            "after you have seen the result of the change. "
+                            "Control characters other than line feeds are "
+                            "rejected."
                         ),
                     },
                 },
-                "required": ["commands"],
+                "required": ["command"],
                 "additionalProperties": False,
             },
             "strict": True,

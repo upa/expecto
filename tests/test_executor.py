@@ -20,7 +20,6 @@ from expecto.executor import (
     COMMAND_TRUNCATION_HINT,
     MCP_TRUNCATION_HINT,
     Executor,
-    _join_outputs,
     _truncate_middle,
 )
 from expecto.input_router import InputRouter
@@ -46,13 +45,13 @@ ENTER = bytes([0x0D])
 MakeHarness = Callable[..., Coroutine[object, object, "Harness"]]
 
 
-def _cmd_result(step: int, *commands: str) -> StepResult:
+def _cmd_result(step: int, command: str) -> StepResult:
     return StepResult(
         tool_calls=[
             ParsedToolCall(
                 call_id=f"call_{step}",
                 name="run_command",
-                params=RunCommandParams(commands=list(commands)),
+                params=RunCommandParams(command=command),
             ),
         ],
         final_text=None,
@@ -126,11 +125,11 @@ class FakeJudge:
     def __init__(self, *risks: RiskLevel, delay: float = 0.0) -> None:
         self._risks: list[RiskLevel] = list(risks) or ["readonly"]
         self._delay = delay
-        self.reviews: list[tuple[list[str], str]] = []
+        self.reviews: list[tuple[str, str]] = []
         self.events: list[str] = []
 
-    async def review(self, commands: list[str], terminal_line: str) -> CommandReview:
-        self.reviews.append((commands, terminal_line))
+    async def review(self, command: str, terminal_line: str) -> CommandReview:
+        self.reviews.append((command, terminal_line))
         if self._delay:
             await asyncio.sleep(self._delay)
         risk = self._risks[0]
@@ -141,8 +140,8 @@ class FakeJudge:
     def record_goal(self, goal: str) -> None:
         self.events.append(f"goal {goal}")
 
-    def record_commands(self, status: str) -> None:
-        self.events.append(f"commands {status}")
+    def record_command(self, status: str) -> None:
+        self.events.append(f"command {status}")
 
     def record_send_keys(self, keys: str) -> None:
         self.events.append(f"send_keys {keys}")
@@ -900,7 +899,7 @@ class TestTypingInterval:
         assert len(fake_llm.tool_outputs) == 1
         call_id, output = fake_llm.tool_outputs[0]
         assert call_id == "call_1"
-        assert "interrupted by the user after 1 of 1" in output
+        assert "[Note] The user interrupted the task" in output
 
 
 class SlowLLM(StreamingFakeLLM):
@@ -1521,8 +1520,8 @@ class TestRunCommandReview:
         await harness.wait_done()
 
         assert harness.pty_written == [b"\n", b"reload\n", b"\n"]
-        assert judge.reviews == [(["reload"], "router#")]
-        assert judge.events == ["goal restart it", "commands all typed"]
+        assert judge.reviews == [("reload", "router#")]
+        assert judge.events == ["goal restart it", "command typed"]
         # The LLM operating the terminal never learns the judge's view.
         _, output = fake_llm.tool_outputs[0]
         assert "test reason" not in output
@@ -1544,7 +1543,7 @@ class TestRunCommandReview:
         assert fake_llm.step_count == 2
         assert fake_llm.tool_outputs[0][0] == "call_1"
         assert "user declined" in fake_llm.tool_outputs[0][1]
-        assert judge.events[-1] == "commands declined by the user"
+        assert judge.events[-1] == "command declined by the user"
 
     async def test_third_decline_in_a_row_ends_the_execution(
         self, make_harness: MakeHarness,
@@ -1583,7 +1582,7 @@ class TestRunCommandReview:
         assert b"touch x\n" in harness.pty_written
         assert b"Runs in 1s" in harness.output()
 
-    async def test_later_commands_start_below_the_list(
+    async def test_later_commands_start_below_the_question(
         self, make_harness: MakeHarness,
     ) -> None:
         """The line break is only on the screen: after the first command,
@@ -1615,7 +1614,7 @@ class TestRunCommandReview:
         self, make_harness: MakeHarness,
     ) -> None:
         fake_llm = FakeLLMClient(results=[
-            _cmd_result(1, "ls\t"), _cmd_result(2), _final_result("done"),
+            _cmd_result(1, "ls\t"), _cmd_result(2, ""), _final_result("done"),
         ])
         judge = FakeJudge()
         harness = await make_harness(fake_llm, judge=judge)
@@ -1639,7 +1638,7 @@ class TestRunCommandReview:
         assert harness.pty_written == [b"\n"]
         assert "● \x1b[90minterrupted".encode() in harness.output()
         assert "interrupted" in fake_llm.tool_outputs[0][1]
-        assert judge.events[-1] == "commands interrupted by the user after 0 of 1"
+        assert judge.events[-1] == "command interrupted by the user before it was typed"
 
     async def test_stdin_eof_during_confirmation_interrupts(
         self, make_harness: MakeHarness,
@@ -1705,55 +1704,36 @@ class SilentLLM(FakeLLMClient):
         return result
 
 
-class TestSeveralCommands:
+class TestRunCommandResult:
     async def _run(
-        self, make_harness: MakeHarness, commands: list[str], outputs: dict[bytes, bytes],
+        self, make_harness: MakeHarness, command: str, output: bytes,
     ) -> tuple[Harness, FakeJudge, str]:
-        fake_llm = SilentLLM(results=[_cmd_result(1, *commands), _final_result("done")])
+        fake_llm = SilentLLM(results=[_cmd_result(1, command), _final_result("done")])
         judge = FakeJudge()
         harness = await make_harness(fake_llm, judge=judge, settle_ms=40)
         harness.screen.feed(b"$ ")
-        child = ScriptedChild(outputs)
+        child = ScriptedChild({command.encode(): output})
         child.attach(harness)
         harness.start("go")
         await harness.wait_done()
         child.stop()
         return harness, judge, fake_llm.tool_outputs[0][1]
 
-    async def test_all_typed_in_order(self, make_harness: MakeHarness) -> None:
+    async def test_output_reaches_the_llm(self, make_harness: MakeHarness) -> None:
         harness, judge, output = await self._run(
-            make_harness, ["one", "two"], {b"one": b"1\r\n", b"two": b"2\r\n"},
+            make_harness, "reload", b"Proceed? [confirm]",
         )
-        assert harness.pty_written == [b"\n", b"one\n", b"two\n", b"\n"]
-        assert "$ one\n1\n$ two\n2\n$" in output
-        assert output.endswith("[Commands] all typed")
-        assert judge.events[-1] == "commands all typed"
+        assert harness.pty_written == [b"\n", b"reload\n", b"\n"]
+        assert output.startswith("## Terminal Output\n```\n$ reload\nProceed? [confirm]")
+        assert output.endswith("\n```")
+        assert judge.events[-1] == "command typed"
 
-    async def test_error_message_does_not_stop_the_rest(
-        self, make_harness: MakeHarness,
-    ) -> None:
-        harness, _, output = await self._run(
-            make_harness, ["one", "two"], {b"one": b"error: Connection reset\r\n"},
+    async def test_unsettled_output_is_noted(self, make_harness: MakeHarness) -> None:
+        fake_llm = SilentLLM(results=[_cmd_result(1, "one"), _final_result("ok")])
+        judge = FakeJudge()
+        harness = await make_harness(
+            fake_llm, judge=judge, settle_ms=200, settle_timeout_ms=60,
         )
-        assert b"two\n" in harness.pty_written
-        assert output.endswith("[Commands] all typed")
-
-    async def test_input_prompt_drops_the_rest(self, make_harness: MakeHarness) -> None:
-        harness, judge, output = await self._run(
-            make_harness,
-            ["one", "two", "three"],
-            {b"one": b"1\r\n", b"two": b"Proceed? [confirm]"},
-        )
-        assert b"three\n" not in harness.pty_written
-        status = "stopped after 2 of 3, input prompt detected"
-        assert output.endswith(f"[Commands] {status}")
-        assert judge.events[-1] == f"commands {status}"
-
-    async def test_unsettled_output_drops_the_rest(
-        self, make_harness: MakeHarness,
-    ) -> None:
-        fake_llm = SilentLLM(results=[_cmd_result(1, "one", "two"), _final_result("ok")])
-        harness = await make_harness(fake_llm, settle_ms=200, settle_timeout_ms=60)
         stop = asyncio.Event()
 
         async def keep_writing() -> None:
@@ -1768,21 +1748,17 @@ class TestSeveralCommands:
         finally:
             stop.set()
             await writer
-        assert b"two\n" not in harness.pty_written
-        assert "stopped after 1 of 2, output did not settle" in fake_llm.tool_outputs[0][1]
+        assert "[Note] Output did not settle" in fake_llm.tool_outputs[0][1]
+        assert judge.events[-1] == "command typed, its output did not settle"
 
     async def test_line_feed_inside_a_command_does_not_wait(
         self, make_harness: MakeHarness,
     ) -> None:
-        harness, _, _ = await self._run(
-            make_harness, ["cat <<EOF\nhi\nEOF"], {},
-        )
+        harness, _, _ = await self._run(make_harness, "cat <<EOF\nhi\nEOF", b"")
         assert b"cat <<EOF\nhi\nEOF\n" in harness.pty_written
 
-    async def test_ctrl_c_reaches_the_child_and_drops_the_rest(
-        self, make_harness: MakeHarness,
-    ) -> None:
-        fake_llm = SilentLLM(results=[_cmd_result(1, "sleep 100", "reboot")])
+    async def test_ctrl_c_reaches_the_child(self, make_harness: MakeHarness) -> None:
+        fake_llm = SilentLLM(results=[_cmd_result(1, "sleep 100")])
         judge = FakeJudge()
         harness = await make_harness(
             fake_llm, judge=judge, settle_ms=200, settle_timeout_ms=30000,
@@ -1792,11 +1768,7 @@ class TestSeveralCommands:
         harness.user_types(b"\x03")
         await harness.wait_done()
         assert harness.pty_written == [b"\n", b"sleep 100\n", b"\x03", b"\n"]
-        assert judge.events[-1] == "commands interrupted by the user after 1 of 2"
-
-    def test_join_outputs_shows_each_prompt_once(self) -> None:
-        assert _join_outputs(["$ a\n1\n$", "$ b\n$"]) == "$ a\n1\n$ b\n$"
-        assert _join_outputs(["$ a\n1", "$ b"]) == "$ a\n1\n$ b"
+        assert judge.events[-1] == "command interrupted by the user"
 
 
 class TestQueryContext:

@@ -191,8 +191,8 @@ def _msg(entry: object) -> dict[str, object]:
 
 class TestToolParams:
     def test_run_command_params(self) -> None:
-        params = RunCommandParams(commands=["ls -la"])
-        assert params.commands == ["ls -la"]
+        params = RunCommandParams(command="ls -la")
+        assert params.command == "ls -la"
 
     def test_send_keys_params(self) -> None:
         params = SendKeysParams(keys="<C-c>")
@@ -211,10 +211,10 @@ class TestTools:
             params = function["parameters"]
             assert params["additionalProperties"] is False
 
-    def test_run_command_takes_only_commands(self) -> None:
+    def test_run_command_takes_only_a_command(self) -> None:
         params = TOOLS[0]["function"]["parameters"]
-        assert params["required"] == ["commands"]
-        assert list(cast("dict[str, object]", params["properties"])) == ["commands"]
+        assert params["required"] == ["command"]
+        assert list(cast("dict[str, object]", params["properties"])) == ["command"]
 
 
 class TestParseToolCall:
@@ -223,13 +223,13 @@ class TestParseToolCall:
         item = _function_call(
             "call_1",
             "run_command",
-            '{"commands": ["df -h", "free"]}',
+            '{"command": "df -h"}',
         )
         parsed = client._parse_tool_call(item)
         assert parsed.call_id == "call_1"
         assert parsed.name == "run_command"
         assert isinstance(parsed.params, RunCommandParams)
-        assert parsed.params.commands == ["df -h", "free"]
+        assert parsed.params.command == "df -h"
         assert parsed.error is None
 
     def test_send_keys(self) -> None:
@@ -308,7 +308,7 @@ class TestConversation:
         assert content.endswith("## Goal\nsecond")
 
     async def test_tool_calls_parsed_and_outputs_recorded(self) -> None:
-        args = '{"commands": ["ls"]}'
+        args = '{"command": "ls"}'
         client, _ = _client_with_fake_stream([
             (
                 [],
@@ -355,7 +355,7 @@ class TestConversation:
     async def test_history_is_append_only_across_requests(self) -> None:
         """Each request's messages extend the previous request's messages
         as an exact prefix — the prompt-cache invariant."""
-        args = '{"commands": ["ls"]}'
+        args = '{"command": "ls"}'
         client, captured = _client_with_fake_stream([
             (
                 [],

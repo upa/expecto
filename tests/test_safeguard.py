@@ -23,8 +23,7 @@ from expecto.safeguard import (
     ApprovalStore,
     Decision,
     Safeguard,
-    check_commands,
-    waits_for_input,
+    check_command,
 )
 from expecto.screen_buffer import ScreenBuffer
 from tests.mcp_inprocess import skill_entry, skill_md
@@ -40,7 +39,7 @@ class CannedJudge:
         self.delay = 0.0
         self.calls = 0
 
-    async def review(self, commands: list[str], terminal_line: str) -> CommandReview:
+    async def review(self, command: str, terminal_line: str) -> CommandReview:
         self.calls += 1
         await asyncio.sleep(self.delay)
         if self.error is not None:
@@ -142,20 +141,21 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session
     session.close()
 
 
-def _start(safeguard: Safeguard, *commands: str) -> asyncio.Task[Decision]:
-    return asyncio.create_task(safeguard.approve(list(commands)))
+def _start(safeguard: Safeguard, command: str) -> asyncio.Task[Decision]:
+    return asyncio.create_task(safeguard.approve(command))
 
 
 class TestChecks:
     @pytest.mark.parametrize("text", ["\t", "\r", "\x1b", "\x7f", "\x85", "\x00"])
     def test_control_characters_are_rejected(self, text: str) -> None:
-        assert check_commands(["ls", f"a{text}b"]) is not None
+        assert check_command(f"a{text}b") is not None
 
     def test_line_feed_and_unicode_are_fine(self) -> None:
-        assert check_commands(["cat <<EOF\n日本\nEOF"]) is None
+        assert check_command("cat <<EOF\n日本\nEOF") is None
 
-    def test_empty_list_is_rejected(self) -> None:
-        assert check_commands([]) is not None
+    @pytest.mark.parametrize("command", ["", " \n"])
+    def test_empty_command_is_rejected(self, command: str) -> None:
+        assert check_command(command) is not None
 
 
 class TestLevels:
@@ -195,7 +195,7 @@ class TestLevels:
         assert await task is Decision.DECLINE
 
     async def test_dangerous_pattern_overrides_the_judge(self, session: Session) -> None:
-        task = _start(session.safeguard("destructive"), "ls", "write erase")
+        task = _start(session.safeguard("destructive"), "ls\nwrite erase")
         await session.shows("[y/N")
         screen = "\n".join(session.screen())
         assert "! Risk: destructive - because" in screen
@@ -328,8 +328,8 @@ class TestKeys:
 
 
 class TestStoredApprovals:
-    async def _answer(self, session: Session, key: bytes, *commands: str) -> Decision:
-        task = _start(session.safeguard(), *commands)
+    async def _answer(self, session: Session, key: bytes, command: str) -> Decision:
+        task = _start(session.safeguard(), command)
         await session.shows("[y/N")
         session.key(key)
         return await task
@@ -356,12 +356,9 @@ class TestStoredApprovals:
         session.judge.risk = "destructive"
         assert await self._answer(session, b"n", "./run.sh") is Decision.DECLINE
 
-    @pytest.mark.parametrize("commands", [("a", "b"), ("a\nb",)])
-    async def test_not_offered_for_more_than_one_line(
-        self, session: Session, commands: tuple[str, ...],
-    ) -> None:
+    async def test_not_offered_for_more_than_one_line(self, session: Session) -> None:
         session.judge.risk = "unknown"
-        task = _start(session.safeguard(), *commands)
+        task = _start(session.safeguard(), "a\nb")
         await session.shows("[y/N")
         assert "allow" not in "".join(session.screen())
         session.key(b"n")
@@ -379,16 +376,15 @@ class TestStoredApprovals:
 
 class TestDrawing:
     @pytest.mark.parametrize(("key", "echo"), [(b"y", "y"), (b"\r", "y"), (b"n", "n")])
-    async def test_list_stays_after_the_answer(
+    async def test_command_stays_after_the_answer(
         self, session: Session, key: bytes, echo: str,
     ) -> None:
         session.judge.risk = "mutating"
         session.judge.reason = "two\nlines"
-        task = _start(session.safeguard(), "configure", "cat <<E\nx\nE")
+        task = _start(session.safeguard(), "cat <<E\nx\nE")
         await session.shows("Runs in")
         shown = [
             "$",
-            "▸ configure",
             "▸ cat <<E",
             "  x",
             "  E",
@@ -402,9 +398,9 @@ class TestDrawing:
         await task
         assert session.screen() == [*shown[:-1], f"{shown[-1]} {echo}"]
         # What expecto writes after a decline goes on a line of its own.
-        assert session.cursor()[0] == (9 if echo == "n" else 8)
+        assert session.cursor()[0] == (8 if echo == "n" else 7)
 
-    async def test_list_stays_when_interrupted(self, session: Session) -> None:
+    async def test_command_stays_when_interrupted(self, session: Session) -> None:
         session.judge.risk = "destructive"
         task = _start(session.safeguard(), "rm x")
         await session.shows("[y/N")
@@ -439,8 +435,8 @@ class TestDrawing:
 
     async def test_too_long_for_the_screen_needs_y(self, session: Session) -> None:
         session.judge.risk = "mutating"
-        commands = [f"cmd{i}" for i in range(20)]
-        task = _start(session.safeguard(confirm_delay_ms=50), *commands)
+        command = "\n".join(f"set {i}" for i in range(20))
+        task = _start(session.safeguard(confirm_delay_ms=50), command)
         await session.shows("[y/N")
         await asyncio.sleep(0.1)
         assert not task.done()
@@ -494,25 +490,6 @@ class TestApprovalStore:
         with pytest.raises(OSError):
             store.allow_permanently("./run.sh")
         assert store.allows("./run.sh")
-
-
-class TestWaitsForInput:
-    @pytest.mark.parametrize("line", [
-        "[sudo] password for upa:",
-        "Are you sure you want to continue connecting (yes/no/[fingerprint])?",
-        "Do you want to continue? [Y/n]",
-        "Proceed with reload? [confirm]",
-        " --More-- ",
-        "---(more 45%)---",
-        "(END)",
-        ">",
-    ])
-    def test_input_prompts(self, line: str) -> None:
-        assert waits_for_input(line)
-
-    @pytest.mark.parametrize("line", ["$", "router>", "user@r1> ", "0 errors, 0 warnings"])
-    def test_other_lines(self, line: str) -> None:
-        assert not waits_for_input(line)
 
 
 class TestSkillApproval:
