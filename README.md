@@ -3,8 +3,11 @@
 # expecto 👻 — Summon an AI agent into your terminal
 
 An AI agent summoned by `expecto` accompanies you in your terminal,
-and when you give it a goal, it runs commands on your behalf until the
-goal is achieved.
+and when you give it a goal, it sends keystrokes on your behalf until
+the goal is achieved.
+
+*Demo video: a user works in the terminal as usual, and the agent watches
+and starts sending keystrokes when queried (`?` indicates query mode).*
 
 https://github.com/user-attachments/assets/923a9fda-c743-4dfb-a812-ad08a0391574
 
@@ -51,7 +54,6 @@ network devices.
 
 `expecto` keeps a single LLM conversation for the whole pty session:
 the conversation lasts from when you launch `expecto` until you exit.
-
 When you send a query, the terminal output produced since the previous
 query is sent along with it, so the agent also knows what you did by
 hand in between.
