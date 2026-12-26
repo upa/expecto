@@ -277,10 +277,15 @@ class TestHotkeyUnderModifyOtherKeys:
 
     def _open_vim(self, session: ExpectoSession) -> None:
         session.wait_prompt()
+        start = session.cursor()
         session.send(b"vim -u NONE /tmp/e2e_hotkey.txt\r")
         # vim asks for modifyOtherKeys as it starts up; waiting for that
         # is also what proves the terminal is now in the encoded regime.
-        session.expect(b"\x1b[>4;2m", timeout=30)
+        session.expect(b"\x1b[>4;2m", timeout=30, start=start)
+        # vim answers Ctrl-G (file info) only once it has started. A
+        # Ctrl-C before that interrupts the startup and gets no reply.
+        session.send(b"\x07")
+        session.expect(b"--No lines in buffer--", timeout=30, start=start)
 
     def test_encoded_hotkey_opens_query_mode_inside_vim(
         self, expecto_session: ExpectoSession,
