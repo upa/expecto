@@ -5,8 +5,11 @@ import pytest
 from expecto.markdown import MarkdownRenderer
 
 
+_BOLD = "\x1b[1m"
+
+
 def _bold(text: str) -> str:
-    return f"\x1b[1m{text}\x1b[22m"
+    return f"{_BOLD}{text}\x1b[22m"
 
 
 def _code(text: str) -> str:
@@ -24,6 +27,10 @@ def _code(text: str) -> str:
     ("**run `ls **` now**", _bold(f"run {_code('ls **')} now")),
     ("```sh\n`a` **a**\n```\n**b**", f"```sh\n`a` **a**\n```\n{_bold('b')}"),
     ("a ` b\n**c**", f"a ` b\n{_bold('c')}"),
+    ("# 結果\nok\n### b c", f"{_bold('# 結果')}\nok\n{_bold('### b c')}"),
+    ("## a **b** `c/**/d/**` e", _bold(f"## a {_BOLD}b {_code('c/**/d/**')} e")),
+    ("## **a**\n\nb", f"{_bold(f'## {_BOLD}a')}\n\nb"),
+    ("```\n# a\n```\n# b", f"```\n# a\n```\n{_bold('# b')}"),
 ])
 def test_pairs_are_rendered(text: str, shown: str) -> None:
     _check(text, shown)
@@ -44,6 +51,14 @@ def test_pairs_are_rendered(text: str, shown: str) -> None:
     "a*",
     "a **b",
     "a `b",
+    "a # b ## c",
+    "**x # y",
+    "#1 and #2",
+    "#!/bin/sh",
+    "####### a",
+    "#",
+    "# \na",
+    " # a",
 ])
 def test_anything_else_is_shown_as_it_is(text: str) -> None:
     _check(text, text)
