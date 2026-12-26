@@ -433,11 +433,13 @@ class TestCompaction:
         # summary and the full screen.
         assert [_msg(m)["role"] for m in client._messages[:2]] == ["system", "user"]
         content = str(_msg(client._messages[1])["content"])
-        assert content.startswith("## Session Summary")
+        assert content.startswith(
+            "## Session Summary (earlier tasks, already finished)\n"
+        )
         assert "env" in content
         assert "## Current Terminal Screen" in content
         assert "$ prompt" in content
-        assert content.endswith("## Goal\nnext")
+        assert content.endswith("## Goal (new task, not started yet)\nnext")
 
     async def test_on_compact_is_called_only_after_a_compaction(self) -> None:
         calls: list[str] = []

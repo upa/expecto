@@ -327,7 +327,7 @@ def _query_content(
     sections: list[str] = []
     if summary is not None:
         sections.append(
-            "## Session Summary (compacted from the earlier conversation)\n"
+            "## Session Summary (earlier tasks, already finished)\n"
             f"Environment: {summary.environment}\n"
             f"Activities: {summary.activities}\n"
             f"Notes: {summary.notes}"
@@ -339,7 +339,8 @@ def _query_content(
             "## New Terminal Output (since the previous task)\n"
             f"```\n{new_output}\n```"
         )
-    sections.append(f"## Goal\n{query}")
+    goal_heading = "Goal" if summary is None else "Goal (new task, not started yet)"
+    sections.append(f"## {goal_heading}\n{query}")
     return "\n\n".join(sections)
 
 
