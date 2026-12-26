@@ -59,6 +59,8 @@ class MCPManager:
         self._stack = contextlib.AsyncExitStack()
         self._sessions: dict[str, ClientSession] = {}
         self._tools: list[MCPTool] = []
+        # Why each server that could not be used failed, by name.
+        self.failures: dict[str, str] = {}
 
     @property
     def tools(self) -> list[MCPTool]:
@@ -75,16 +77,21 @@ class MCPManager:
                 async with asyncio.timeout(self._connect_timeout_ms / 1000):
                     await self._connect_one(server)
             except Exception as exc:  # noqa: BLE001 - any failure drops one server
-                warnings.append(
-                    f"mcp.{server.name}: {_describe_error(exc)}; server not available",
-                )
+                reason = _describe_error(exc)
+                self.failures[server.name] = reason
+                warnings.append(f"mcp.{server.name}: {reason}; server not available")
         return warnings
 
     async def _connect_one(self, server: MCPServerConfig) -> None:
-        read, write = await self._open_transport(server)
-        session = await self._stack.enter_async_context(ClientSession(read, write))
-        await session.initialize()
-        result = await session.list_tools()
+        # A connection that fails is unwound here. The SDK's transports report
+        # a failure by cancelling this task, and only leaving their contexts
+        # turns that back into the error.
+        async with contextlib.AsyncExitStack() as stack:
+            read, write = await self._open_transport(server, stack)
+            session = await stack.enter_async_context(ClientSession(read, write))
+            await session.initialize()
+            result = await session.list_tools()
+            self._stack.push_async_exit(stack.pop_all())
         self._sessions[server.name] = session
         for tool in result.tools:
             self._tools.append(
@@ -97,7 +104,9 @@ class MCPManager:
                 ),
             )
 
-    async def _open_transport(self, server: MCPServerConfig) -> TransportStreams:
+    async def _open_transport(
+        self, server: MCPServerConfig, stack: contextlib.AsyncExitStack[bool | None],
+    ) -> TransportStreams:
         if server.type == "stdio":
             # The child inherits the SDK's minimal environment (PATH, HOME,
             # ...) plus whatever the user declared — not expecto's own
@@ -107,7 +116,7 @@ class MCPManager:
                 args=server.args,
                 env={**get_default_environment(), **server.env},
             )
-            return await self._stack.enter_async_context(
+            return await stack.enter_async_context(
                 stdio_client(params, errlog=self._errlog),
             )
 
@@ -115,16 +124,16 @@ class MCPManager:
             {"Authorization": f"Bearer {server.token}"} if server.token else None
         )
         if server.type == "sse":
-            return await self._stack.enter_async_context(
+            return await stack.enter_async_context(
                 sse_client(server.url, headers=headers),
             )
 
         # streamable-http takes headers via a pre-configured HTTP client,
         # whose lifecycle is then ours to manage.
-        http_client = await self._stack.enter_async_context(
+        http_client = await stack.enter_async_context(
             create_mcp_http_client(headers=headers),
         )
-        return await self._stack.enter_async_context(
+        return await stack.enter_async_context(
             streamable_http_client(server.url, http_client=http_client),
         )
 
@@ -207,6 +216,8 @@ def _render_result(result: object) -> str:
 
 
 def _describe_error(exc: BaseException) -> str:
+    while isinstance(exc, BaseExceptionGroup):  # raised by the SDK's transports
+        exc = exc.exceptions[0]
     if isinstance(exc, TimeoutError):
         return "connection timed out"
     text = str(exc).strip()
