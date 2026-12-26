@@ -411,6 +411,8 @@ class TestMCP:
             timeout=LLM_TIMEOUT,
             description="tool result carrying the MCP marker",
         )
+        session.enter_query("/mcps")
+        session.expect("● e2e.get_marker: ".encode())
 
 
 class TestSkills:
@@ -447,6 +449,8 @@ class TestSkills:
         system = json.dumps(first_request)
         assert "e2e-skill" in system
         assert "How to print the e2e skill marker." in system
+        session.enter_query("/skills")
+        session.expect("● e2e-skill: How to print the e2e skill marker.".encode())
 
 
 class TestCompaction:

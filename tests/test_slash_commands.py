@@ -7,10 +7,12 @@ from collections.abc import Awaitable, Callable, Iterator
 import openai
 import pytest
 
-from expecto.config import ExpectoConfig
+from expecto.config import ExpectoConfig, MCPServerConfig
 from expecto.io_relay import IORelay
 from expecto.judge import Judge
 from expecto.llm_client import HandoffSummary, LLMClient, TokenUsage
+from expecto.mcp_client import MCPManager, MCPTool, qualified_tool_name
+from expecto.skills import Skill
 from expecto.slash_commands import (
     SlashCommand,
     SlashCommandRunner,
@@ -167,6 +169,7 @@ class TestBuiltinCommands:
     def config(self) -> ExpectoConfig:
         return ExpectoConfig(
             model="old", openai_api_key="sk-test", model_context_window=1000,
+            skills_dir="/skills",
         )
 
     @pytest.fixture
@@ -182,7 +185,7 @@ class TestBuiltinCommands:
         self, terminal: Terminal, config: ExpectoConfig, llm: LLMClient, judge: Judge,
     ) -> Shown:
         runner = SlashCommandRunner(
-            builtin_commands(config, llm, judge),
+            builtin_commands(config, llm, judge, mcp=None, skills=[]),
             write_to_pty=terminal.typed.append,
             stdout_fd=terminal.fd,
             relay=IORelay(),
@@ -235,6 +238,8 @@ class TestBuiltinCommands:
             "● /context: show how full the context window is",
             "● /compact: summarize the conversation to free space",
             "● /clear: forget the conversation and start a new one",
+            "● /mcps: list the MCP tools",
+            "● /skills: list the skills",
             "● /help: list the commands",
         ]
 
@@ -287,3 +292,48 @@ class TestBuiltinCommands:
         assert len(llm._messages) == 1
         assert judge._events == []
         assert llm.usage == {"old": TokenUsage(input=7)}
+
+    async def test_mcps_without_a_server(self, run: Shown) -> None:
+        assert await run("/mcps") == [
+            "● no MCP servers (add [mcp.<name>] to config.toml)",
+        ]
+
+    async def test_skills_without_one(self, run: Shown) -> None:
+        assert await run("/skills") == ["● no skills (add <name>/SKILL.md in /skills)"]
+
+    async def test_mcps(
+        self, config: ExpectoConfig, llm: LLMClient, judge: Judge,
+    ) -> None:
+        manager = MCPManager()
+        for name in ("dead", "docs", "empty"):
+            config.mcp_servers.append(MCPServerConfig(name=name, type="stdio"))
+        manager.failures["dead"] = "connection timed out"
+        for tool, description in (
+            ("search", "Search\n\n  the \x1b[31mdocs"), ("get", "x" * 101), ("bare", ""),
+        ):
+            manager.tools.append(MCPTool(
+                server="docs", tool=tool, description=description,
+                qualified_name=qualified_tool_name("docs", tool), input_schema={},
+            ))
+        commands = {
+            c.name: c for c in builtin_commands(config, llm, judge, manager, skills=[])
+        }
+        assert (await commands["mcps"].run("")).splitlines() == [
+            "dead: not available (connection timed out)",
+            "docs.search: Search the [31mdocs",
+            f"docs.get: {'x' * 100}...",
+            "docs.bare",
+            "empty: no tools",
+        ]
+
+    async def test_skills(
+        self, config: ExpectoConfig, llm: LLMClient, judge: Judge,
+    ) -> None:
+        skills = [
+            Skill(name=name, description=f"Use {name}", path="/", body="")
+            for name in ("bgp", "junos")
+        ]
+        commands = {
+            c.name: c for c in builtin_commands(config, llm, judge, None, skills)
+        }
+        assert await commands["skills"].run("") == "bgp: Use bgp\njunos: Use junos"

@@ -8,17 +8,23 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from expecto.config import REASONING_EFFORT_LEVELS, ReasoningEffortLevel
-from expecto.style import Mark, fresh_line, show, spinner
+from expecto.skills import SKILL_FILE
+from expecto.style import Mark, fresh_line, one_line, show, spinner
 
 if TYPE_CHECKING:
     from expecto.config import ExpectoConfig
     from expecto.io_relay import IORelay
     from expecto.judge import Judge
     from expecto.llm_client import LLMClient, TokenUsage
+    from expecto.mcp_client import MCPManager
+    from expecto.skills import Skill
 
 # The /effort argument for the model's own default, which config.toml
 # writes as an empty string.
 _DEFAULT_EFFORT = "default"
+
+# The most characters of a description in the lists of tools and skills.
+_DESCRIPTION_MAX_CHARS = 100
 
 _COMMAND_LINE = re.compile(r"/(?P<name>\S*)\s*(?P<args>.*)")
 
@@ -95,7 +101,11 @@ class SlashCommandRunner:
 
 
 def builtin_commands(
-    config: ExpectoConfig, llm: LLMClient, judge: Judge,
+    config: ExpectoConfig,
+    llm: LLMClient,
+    judge: Judge,
+    mcp: MCPManager | None,
+    skills: list[Skill],
 ) -> list[SlashCommand]:
     async def model(args: str) -> str:
         old = config.model
@@ -148,6 +158,26 @@ def builtin_commands(
         judge.clear()
         return "cleared the conversation"
 
+    async def mcps(_args: str) -> str:
+        if mcp is None:
+            return "no MCP servers (add [mcp.<name>] to config.toml)"
+        lines: list[str] = []
+        for server in config.mcp_servers:
+            tools = [tool for tool in mcp.tools if tool.server == server.name]
+            if server.name in mcp.failures:
+                reason = _shorten(mcp.failures[server.name])
+                lines.append(f"{server.name}: not available ({reason})")
+            elif not tools:
+                lines.append(f"{server.name}: no tools")
+            for tool in tools:
+                lines.append(_entry(f"{tool.server}.{tool.tool}", tool.description))
+        return "\n".join(lines)
+
+    async def list_skills(_args: str) -> str:
+        if not skills:
+            return f"no skills (add <name>/{SKILL_FILE} in {config.skills_dir})"
+        return "\n".join(_entry(s.name, s.description) for s in skills)
+
     async def show_help(_args: str) -> str:
         return "\n".join(
             f"/{c.name}{' ' if c.args else ''}{c.args}: {c.summary}" for c in commands
@@ -160,9 +190,19 @@ def builtin_commands(
         SlashCommand("context", "", "show how full the context window is", context),
         SlashCommand("compact", "", "summarize the conversation to free space", compact),
         SlashCommand("clear", "", "forget the conversation and start a new one", clear),
+        SlashCommand("mcps", "", "list the MCP tools", mcps),
+        SlashCommand("skills", "", "list the skills", list_skills),
         SlashCommand("help", "", "list the commands", show_help),
     ]
     return commands
+
+
+def _shorten(text: str) -> str:
+    return one_line(text, _DESCRIPTION_MAX_CHARS)
+
+
+def _entry(name: str, description: str) -> str:
+    return f"{name}: {_shorten(description)}" if description else name
 
 
 def _format_size(llm: LLMClient) -> str:

@@ -326,7 +326,7 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     slash_commands = SlashCommandRunner(
-        builtin_commands(config, llm_client, judge),
+        builtin_commands(config, llm_client, judge, mcp_manager, skills),
         write_to_pty=write_to_pty,
         stdout_fd=stdout_fd,
         relay=relay,

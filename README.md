@@ -57,6 +57,8 @@ A query that starts with `/` is a command to `expecto` itself:
   window.
 * `/clear` makes the agent forget the conversation and start a new one.
   The token counts shown by `/usage` stay.
+* `/mcps` lists the MCP tools and the servers that failed to connect.
+* `/skills` lists the skills.
 * `/help` lists the commands.
 
 Changes last until you exit `expecto`. To begin a query to the agent with

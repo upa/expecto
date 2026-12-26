@@ -17,7 +17,7 @@ The directory name identifies the skill; a different `name` in the frontmatter o
 
 expecto parses only flat `key: value` frontmatter to avoid a YAML dependency and ignores unknown keys. Each skill must define `description` because the LLM selects a skill by it alone; `description` should say what the skill covers and when to use it.
 
-expecto reads every `SKILL.md` at startup, so editing one requires a restart. It reads bundled files when the LLM asks for them, so edits take effect at once.
+expecto reads every `SKILL.md` at startup, so editing one requires a restart. `/skills` lists the skills read at startup, which are the ones the LLM can load. expecto reads bundled files when the LLM asks for them, so edits take effect at once.
 
 ## 2. `load_skill`
 
