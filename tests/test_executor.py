@@ -427,6 +427,14 @@ async def make_harness(
             os.close(fd)
 
 
+RULE = ("─" * 80).encode()
+
+
+def _framed(text: str) -> bytes:
+    """A final answer as the terminal receives it."""
+    return RULE + f"\r\n{text}\r\n".encode() + RULE
+
+
 class TestExecution:
     async def test_done_immediately(self, make_harness: MakeHarness) -> None:
         """LLM returns done on first step — no tool call, just done message."""
@@ -436,7 +444,7 @@ class TestExecution:
         await harness.wait_done()
 
         assert harness.pty_written == [b"\n"]  # no command: no prompt nudge
-        assert b"[task complete]" in harness.output()
+        assert _framed("task complete") in harness.output()
 
     async def test_empty_final_text(self, make_harness: MakeHarness) -> None:
         """A final response with no text still shows an end marker."""
@@ -460,7 +468,7 @@ class TestExecution:
 
         assert harness.pty_written == [b"\n", b"ls\n", b"\n"]
         out = harness.output()
-        assert b"[complete]" in out
+        assert _framed("complete") in out
         assert b"output from step 1" in out  # relayed to the user's screen
 
     async def test_send_keys_writes_parsed_bytes(self, make_harness: MakeHarness) -> None:
@@ -581,7 +589,7 @@ class TestExecution:
         assert fake_llm.step_count == 31
         out = harness.output()
         assert b"(y/n)" not in out
-        assert b"[all done]" in out
+        assert _framed("all done") in out
 
     async def test_ctrl_c_interrupt_during_settle(self, make_harness: MakeHarness) -> None:
         """User Ctrl-C during the settle wait cancels the execution task."""
@@ -648,8 +656,6 @@ class TestExecution:
 
         out = harness.output()
         assert b"Summary:\r\n- item one\r\n- item two" in out
-        end_marker = out[out.index(b"[Summary:"):]
-        assert b"\r\n" in end_marker
 
     async def test_tool_output_recorded_on_conversation(self, make_harness: MakeHarness) -> None:
         """The query starts the conversation and each tool call's result is
@@ -949,7 +955,7 @@ class TestSpinner:
         await harness.wait_done()
 
         out = harness.output()
-        streamed_at = out.index(b"[Hello")
+        streamed_at = out.index(b"\r\nHello")
         assert b"\x1b8\x1b[90m" not in out[streamed_at:]
 
     async def test_spinner_stops_after_the_call(
@@ -966,8 +972,8 @@ class TestSpinner:
 
 class TestStreamingFinalDisplay:
     async def test_streamed_text_shown_incrementally(self, make_harness: MakeHarness) -> None:
-        """Streamed deltas erase the thinking overlay, open the gray
-        gray "[" prefix, and are closed with "]" and an SGR reset."""
+        """Streamed deltas erase the thinking overlay and appear between
+        two rules, below the line the cursor is on."""
         fake_llm = StreamingFakeLLM(
             results=[_final_result("Hello world")],
             chunks=[["Hello ", "world"]],
@@ -977,22 +983,22 @@ class TestStreamingFinalDisplay:
         await harness.wait_done()
 
         out = harness.output()
-        assert b"\x1b8\x1b[J\x1b[90m[Hello " in out
-        assert b"[Hello world]\x1b[0m" in out
+        assert b"\x1b8\x1b[J" + b" " * 80 + b"\r\x1b[90m" + RULE + b"\r\nHello " in out
+        assert _framed("Hello world") + b"\x1b[0m" in out
         # The streamed text is not repeated by the non-streaming fallback.
         assert out.count(b"Hello world") == 1
 
     async def test_streamed_newlines_use_crlf(self, make_harness: MakeHarness) -> None:
         """Newlines in streamed deltas are normalized to CRLF (raw mode)."""
         fake_llm = StreamingFakeLLM(
-            results=[_final_result("Summary:\n- one")],
-            chunks=[["Summary:\n", "- one"]],
+            results=[_final_result("Summary:\n\n- one\n\n")],
+            chunks=[["Summary:\n", "\n- one", "\n\n"]],
         )
         harness = await make_harness(fake_llm)
         harness.start("summarize")
         await harness.wait_done()
 
-        assert b"[Summary:\r\n- one]" in harness.output()
+        assert _framed("Summary:\r\n\r\n- one") in harness.output()
 
     async def test_interrupt_mid_stream_keeps_partial_text(self, make_harness: MakeHarness) -> None:
         """Ctrl-C during streaming keeps the partial text on screen, closes
@@ -1020,13 +1026,13 @@ class TestStreamingFinalDisplay:
         await harness.wait_done()
 
         out = harness.output()
-        assert b"[partial answer" in out
+        assert out.count(RULE) == 1
         assert b"partial answer\x1b[0m" in out
         assert "\r\x1b[32m● \x1b[90minterrupted\x1b[0m".encode() in out
 
     async def test_narration_before_tool_call_is_closed(self, make_harness: MakeHarness) -> None:
         """Text streamed in a response that also carries a tool call is
-        closed with "]" before the command runs; the loop continues."""
+        closed with a rule before the command runs; the loop continues."""
         fake_llm = StreamingFakeLLM(
             results=[_cmd_result(1, "ls"), _final_result("all done")],
             chunks=[["checking"], ["all done"]],
@@ -1036,8 +1042,8 @@ class TestStreamingFinalDisplay:
         await harness.wait_done()
 
         out = harness.output()
-        assert b"[checking]" in out
-        assert b"[all done]" in out
+        assert _framed("checking") in out
+        assert _framed("all done") in out
 
 
 class TestLoadSkill:
@@ -1363,7 +1369,7 @@ class TestMCPToolCalls:
         assert harness.pty_written == [b"\n"]
         out = harness.output()
         assert "▸ mcp: DOCS.search".encode() in out
-        assert b"[found it]" in out
+        assert _framed("found it") in out
 
     async def test_without_a_server_the_call_is_answered_with_an_error(
         self, make_harness: MakeHarness,

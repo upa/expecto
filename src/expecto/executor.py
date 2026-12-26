@@ -38,7 +38,15 @@ from expecto.skills import (
     render_skill,
     render_skill_file,
 )
-from expecto.style import Mark, fresh_line, one_line, sgr, show, spinner
+from expecto.style import (
+    Mark,
+    fresh_line,
+    horizontal_rule,
+    one_line,
+    sgr,
+    show,
+    spinner,
+)
 
 T = TypeVar("T")
 
@@ -190,15 +198,16 @@ class ReviewEvents(Protocol):
 
 
 class _StreamingFinal:
-    """Streams the final response text to the outer tty as it arrives.
+    """Streams the final response text to the outer tty as it arrives,
+    between two horizontal rules.
 
     Created per step. On the first delta it erases the spinner
     overlay (the cursor was saved right before the overlay was drawn)
-    and opens the gray "[" prefix; close() ends the message with "]"
-    and an SGR reset."""
+    and draws the upper rule; close() draws the lower one."""
 
     def __init__(self, stdout_fd: int) -> None:
         self._stdout_fd = stdout_fd
+        self._held = ""  # line feeds that more text may follow
         self.started = False
 
     def on_delta(self, delta: str) -> None:
@@ -206,15 +215,20 @@ class _StreamingFinal:
             return
         if not self.started:
             self.started = True
-            write_all(self._stdout_fd, b"\x1b8\x1b[J" + sgr().encode() + b"[")
+            fd = self._stdout_fd
+            start = f"\x1b8\x1b[J{fresh_line(fd)}{sgr()}{horizontal_rule(fd)}\r\n"
+            write_all(fd, start.encode())
+        text = self._held + delta.replace("\r\n", "\n")
+        shown = text.rstrip("\n")
+        self._held = text[len(shown):]
         # The outer tty is in raw mode (no ONLCR); normalize to "\r\n".
-        text = delta.replace("\r\n", "\n").replace("\n", "\r\n")
-        write_all(self._stdout_fd, text.encode())
+        write_all(self._stdout_fd, shown.replace("\n", "\r\n").encode())
 
     def close(self) -> None:
         if self.started:
             self.started = False
-            write_all(self._stdout_fd, b"]\x1b[0m")
+            end = f"\r\n{horizontal_rule(self._stdout_fd)}\x1b[0m"
+            write_all(self._stdout_fd, end.encode())
 
 
 class Executor:
@@ -318,10 +332,10 @@ class Executor:
                 result = await self._thinking(coro, stream=stream)
 
                 if not result.tool_calls:
+                    if not stream.started:
+                        stream.on_delta(result.final_text or "")
                     if stream.started:
                         stream.close()
-                    elif result.final_text:
-                        self._show_final(result.final_text)
                     else:
                         show(
                             self._stdout_fd, Mark.PROBLEM,
@@ -751,16 +765,3 @@ class Executor:
             self._llm.add_tool_output(call_id, INTERRUPTED_TOOL_OUTPUT)
             raise
         self._add_truncated_output(call_id, output, MCP_TRUNCATION_HINT)
-
-    def _show_final(self, text: str) -> None:
-        """Show a final response that did not arrive via streaming."""
-        self._write_gray(f"[{text}]")
-
-    def _write_gray(self, text: str) -> None:
-        # The outer tty is in raw mode (no ONLCR), so bare "\n" moves down
-        # without returning to column 0; normalize to "\r\n".
-        text = text.replace("\r\n", "\n").replace("\n", "\r\n")
-        write_all(
-            self._stdout_fd,
-            f"{sgr()}{text}\x1b[0m".encode(),
-        )

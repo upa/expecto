@@ -138,6 +138,10 @@ def fresh_line(fd: int) -> str:
     return " " * terminal_columns(fd) + "\r"
 
 
+def horizontal_rule(fd: int) -> str:
+    return "─" * terminal_columns(fd)
+
+
 @contextlib.asynccontextmanager
 async def spinner(
     fd: int, overwritten: Callable[[], bool] = lambda: False,
