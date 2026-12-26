@@ -34,6 +34,17 @@ expecto
 
 Press `Ctrl-/` (the default hotkey) to query your AI agent.
 
+A query that starts with `/` is a command to `expecto` itself:
+
+* `/model [name]` shows or changes the model.
+* `/effort [level]` shows or changes the reasoning effort.
+* `/usage` shows the tokens used in this session.
+* `/context` shows how full the context window is.
+* `/help` lists the commands.
+
+Changes last until you exit `expecto`. To begin a query to the agent with
+a path such as `/var/log`, put a space before it.
+
 `-u` / `--base-url` overrides the endpoint, and `-m` / `--model`
 overrides the model. For example:
 
@@ -92,6 +103,7 @@ shell = ""                      # program to start in the terminal (empty: $SHEL
 hotkey = "ctrl-/"               # key that opens the query prompt, "ctrl-<char>"
 color = ""                      # text color of expecto and the agent, "#rrggbb" (empty: gray)
 query_color = ""                # text color of your query, "#rrggbb" (empty: same as color)
+slash_command_color = ""        # text color of a command such as /model, "#rrggbb" (empty: cyan)
 scrollback_lines = 5000         # lines of terminal output kept for the agent
 
 [agent]

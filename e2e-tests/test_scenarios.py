@@ -53,6 +53,28 @@ class TestSequentialQueries:
         assert len(queries) == 3
 
 
+class TestSlashCommands:
+    def test_usage_after_a_query(self, expecto_session: ExpectoSession) -> None:
+        """expecto answers a slash command itself, and the shell is back
+        at a prompt afterwards."""
+        session = expecto_session
+        session.wait_prompt()
+        start = session.cursor()
+        session.enter_query("Use the run_command tool to run: echo E2E_SLASH")
+        session.expect(b"\rE2E_SLASH", timeout=LLM_TIMEOUT, start=start)
+
+        start = session.cursor()
+        session.enter_query("/usage")
+        session.expect("● agent (".encode(), start=start)
+        session.expect(b" tokens", start=start)
+
+        start = session.cursor()
+        session.send(b"echo SLASH_$((40 + 2))\r")
+        session.expect(b"\rSLASH_42", start=start)
+        queries = [e for e in session.read_log() if e.get("type") == "query"]
+        assert len(queries) == 1
+
+
 class TestCancelDuringLLMStep:
     def test_ctrl_c_while_thinking_interrupts(
         self, expecto_session: ExpectoSession,

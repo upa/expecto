@@ -392,6 +392,33 @@ def append_log_entry(path: str | None, entry: dict[str, object]) -> None:
         f.write(json.dumps(stamped, ensure_ascii=False) + "\n")
 
 
+@dataclass
+class TokenUsage:
+    """Tokens reported by the backend, summed over requests."""
+
+    input: int = 0
+    cached: int = 0  # part of input
+    output: int = 0
+    reasoning: int = 0  # part of output
+
+
+def add_usage(
+    totals: dict[str, TokenUsage], model: str, usage: CompletionUsage | None,
+) -> None:
+    """Add one response's usage, if reported, to the totals by model.
+
+    A backend may leave out any of the counts."""
+    if usage is None:
+        return
+    total = totals.setdefault(model, TokenUsage())
+    total.input += usage.prompt_tokens or 0
+    total.output += usage.completion_tokens or 0
+    if usage.prompt_tokens_details is not None:
+        total.cached += usage.prompt_tokens_details.cached_tokens or 0
+    if usage.completion_tokens_details is not None:
+        total.reasoning += usage.completion_tokens_details.reasoning_tokens or 0
+
+
 class LLMClient:
     """Chat Completions client that owns the running conversation.
 
@@ -433,6 +460,8 @@ class LLMClient:
             },
         ]
         self._last_prompt_tokens: int = 0
+        # Tokens used in the whole session, by model.
+        self.usage: dict[str, TokenUsage] = {}
         self._logged_messages: int = 0
         self._compact_task: asyncio.Task[None] | None = None
         self._pending_summary: HandoffSummary | None = None
@@ -543,13 +572,14 @@ class LLMClient:
         self, on_delta: Callable[[str], None] | None,
     ) -> StepResult:
         self._log_request()
+        model = self._config.model
 
         # Raw chunk streaming, assembled by hand: the SDK's auto-parsing
         # stream helper refuses to parse a call to a non-strict function
         # tool, and MCP tool schemas are passed through without strict
         # (docs/MCP.md §3).
         stream = await self._client.chat.completions.create(
-            model=self._config.model,
+            model=model,
             messages=self._messages,
             tools=self._tools,
             parallel_tool_calls=False,
@@ -613,6 +643,7 @@ class LLMClient:
         if not tool_calls:
             final_text = message.content
 
+        add_usage(self.usage, model, usage)
         if usage is not None:
             self._last_prompt_tokens = usage.prompt_tokens
 
@@ -639,6 +670,11 @@ class LLMClient:
             "total_messages": len(self._messages),
         })
         self._logged_messages = len(self._messages)
+
+    def context_tokens(self) -> tuple[int, bool]:
+        """The size of the conversation in tokens, and whether it is only
+        an estimate."""
+        return self._prompt_size(), self._last_prompt_tokens == 0
 
     def _prompt_size(self) -> int:
         """Prompt size in tokens for the compaction check: the last
@@ -711,13 +747,14 @@ class LLMClient:
             {"role": "user", "content": COMPACT_REQUEST},
         ]
         self._log({"type": "compact_request", "total_messages": len(request)})
+        model = self._config.model
 
         try:
             # instructions (system) and tools stay identical to _request()
             # so the history's prompt prefix stays cached; only tool use is
             # disabled for this one call.
             response = await self._client.chat.completions.parse(
-                model=self._config.model,
+                model=model,
                 messages=request,
                 response_format=HandoffSummary,
                 tools=self._tools,
@@ -729,6 +766,7 @@ class LLMClient:
                     else openai.omit
                 ),
             )
+            add_usage(self.usage, model, response.usage)
             parsed = response.choices[0].message.parsed
             if parsed is None:
                 raise ValueError("compaction LLM returned empty response")

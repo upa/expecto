@@ -7,11 +7,14 @@ import pytest
 from expecto import style
 from expecto.style import (
     DEFAULT_COLOR,
+    DEFAULT_SLASH_COMMAND_COLOR,
     parse_color,
     query_sgr,
     set_color,
     set_query_color,
+    set_slash_command_color,
     sgr,
+    slash_command_sgr,
 )
 
 
@@ -20,6 +23,7 @@ def restore_default_color() -> Iterator[None]:
     yield
     set_color(DEFAULT_COLOR)
     set_query_color(None)
+    set_slash_command_color(DEFAULT_SLASH_COMMAND_COLOR)
 
 
 class TestParseColor:
@@ -65,3 +69,11 @@ class TestSetQueryColor:
         set_query_color("33")
         set_query_color(None)
         assert query_sgr() == sgr()
+
+
+def test_slash_command_color_is_independent() -> None:
+    set_color("1;36")
+    set_query_color("33")
+    assert slash_command_sgr() == "\x1b[36m"
+    set_slash_command_color("35")
+    assert slash_command_sgr() == "\x1b[35m"

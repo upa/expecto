@@ -17,7 +17,7 @@ user       query 2: new output since the last execution + goal
 
 ## 2. Prompt cache
 
-The prompt cache works only on an exact prefix, so every request extends the previous one. expecto only appends messages, replays responses exactly as received, and keeps the system prompt, tool definitions, and model fixed for the session. Only compaction breaks the prefix. Reasoning tokens are not carried over, a limitation of Chat Completions.
+The prompt cache works only on an exact prefix, so every request extends the previous one. expecto only appends messages, replays responses exactly as received, and keeps the system prompt and tool definitions fixed for the session. Only two things break the prefix: compaction and changing the model, because each model has its own cache. Reasoning tokens are not carried over, a limitation of Chat Completions.
 
 ## 3. Query context
 

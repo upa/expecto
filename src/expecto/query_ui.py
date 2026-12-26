@@ -5,7 +5,8 @@ import unicodedata
 from typing import TYPE_CHECKING
 
 from expecto.fdio import write_all
-from expecto.style import query_sgr
+from expecto.slash_commands import is_slash_command
+from expecto.style import query_sgr, slash_command_sgr
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -17,6 +18,10 @@ def display_width(text: str) -> int:
         eaw = unicodedata.east_asian_width(ch)
         width += 2 if eaw in ("F", "W") else 1
     return width
+
+
+def _text_sgr(text: str) -> str:
+    return slash_command_sgr() if is_slash_command(text) else query_sgr()
 
 
 class QueryModeUI:
@@ -75,7 +80,9 @@ class QueryModeUI:
         self._write(b"\x1b[J")
         self._text = text
         self._cursor = len(text)
-        self._write(f"{query_sgr()}{self._prompt}{text}\x1b[0m".encode())
+        self._write(
+            f"{query_sgr()}{self._prompt}\x1b[0m{_text_sgr(text)}{text}\x1b[0m".encode(),
+        )
         self._row = self._row_after_write(len(text))
         self._move_cursor(cursor)
 
@@ -106,7 +113,7 @@ class QueryModeUI:
         query text."""
         if cursor > self._cursor:
             passed = self._text[self._cursor:cursor]
-            self._write(f"{query_sgr()}{passed}\x1b[0m".encode())
+            self._write(f"{_text_sgr(self._text)}{passed}\x1b[0m".encode())
             self._row = self._row_after_write(cursor)
         elif cursor < self._cursor:
             # A character sits at the target, so it is never in the

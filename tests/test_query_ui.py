@@ -234,6 +234,38 @@ class TestQueryCursor:
     def _row(self, row: int) -> str:
         return self.screen.display[row].rstrip()
 
+    def _colors(self, row: int = 0) -> list[str]:
+        """The color of each character of the row's text."""
+        width = len(self._row(row))
+        return [self.screen.buffer[row][col].fg for col in range(width)]
+
+    def test_slash_command_has_its_own_color(self) -> None:
+        ui = self._ui()
+        query = self._colors()[0]
+        for end in range(1, len("/model x") + 1):  # typed key by key
+            ui.update("/model x"[:end], end)
+        ui.update("/model x", 2)
+        ui.update("/model x", 8)
+        self._drain()
+        assert self._row(0) == "? /model x"
+        assert self._colors() == [query] * 2 + ["cyan"] * 8
+
+    def test_color_follows_the_first_character(self) -> None:
+        ui = self._ui()
+        query = self._colors()[0]
+        ui.update("ls", 2)
+        ui.update("/ls", 1)
+        self._drain()
+        assert self._colors()[2:] == ["cyan"] * 3
+        ui.update(" /ls", 1)
+        self._drain()
+        assert self._row(0) == "?  /ls"
+        assert self._colors()[3:] == [query] * 3
+        ui.update("/ls", 0)
+        ui.update("ls", 0)
+        self._drain()
+        assert self._colors()[2:] == [query] * 2
+
     def test_left_moves_cursor_back(self) -> None:
         ui = self._ui()
         ui.update("abc", 3)

@@ -26,6 +26,8 @@ expecto drops every other special key as a whole, such as Up (there is no query 
 
 expecto draws the prompt inline at the cursor. Moving right re-echoes the characters so the terminal handles line wrapping. Moving left computes cursor motion from display widths and ignores a wide character wrapped early at the right margin, an accepted approximation.
 
+A line whose first character is `/` is a slash command (§7) and has a color of its own, so the user can see before pressing Enter who will receive the line.
+
 Submitting writes no newline. The line break comes from the echo of the prompt nudge or the newline that ends execution (`Execution.md`).
 
 ## 4. Screen capture
@@ -44,6 +46,18 @@ expecto erases the spinner once, when the answer starts streaming. It erases not
 
 ## 6. expecto's own messages
 
-Everything expecto says itself has the form `[expecto: ...]`. The LLM's final answer appears as `[...]` without the prefix because the agent is speaking, not expecto. `color` and `query_color` set the colors.
+A notice from expecto has the form `[expecto: ...]`. In the confirmation of commands (`Execution.md`) and the output of slash commands, each line begins with a symbol instead, which is easier to read: `▸` for a command about to run, `●` for a result, and `!` for a risk or an error. The LLM's final answer appears as `[...]` without the prefix because the agent is speaking, not expecto. `color`, `query_color`, and `slash_command_color` set the colors.
 
 Startup messages go to stderr. When stderr is not a terminal, expecto writes them as plain text so logs stay free of escape sequences.
+
+## 7. Slash commands
+
+A slash command, `/name [arguments]`, is addressed to expecto, not to the agent. Only the first character of the line decides, because a simple rule is easy to predict. A query that begins with a path therefore needs a leading space. expecto never passes an unknown command on to the LLM, so a typo costs nothing, and the error message explains the leading space.
+
+A slash command runs as an execution, so Ctrl-C cancels it and it may wait (for example, for the LLM). It also ends like an execution, with a newline to the child for a fresh prompt. That newline submits any input left on the child's command line.
+
+The LLMs see neither the command nor its result. The agent cannot run a slash command, because the keys it types reach only the child.
+
+Changes made with `/model` and `/effort` last for the session; expecto does not write them to `config.toml`. The conversation continues with the new model, but the endpoint, the API key, and `context_window` stay the same. expecto does not check the model name, because not every backend can list its models. A wrong name makes the next query fail with an API error.
+
+`/usage` adds up the token counts that the backend reports. A request that ends early, because of Ctrl-C or a timeout, has no count and is missing from the sum.

@@ -25,7 +25,17 @@ from expecto.query_ui import QueryModeUI
 from expecto.safeguard import ApprovalStore, Safeguard
 from expecto.screen_buffer import ScreenBuffer
 from expecto.skills import load_skills
-from expecto.style import set_color, set_query_color, sgr
+from expecto.slash_commands import (
+    SlashCommandRunner,
+    builtin_commands,
+    is_slash_command,
+)
+from expecto.style import (
+    set_color,
+    set_query_color,
+    set_slash_command_color,
+    sgr,
+)
 from expecto.tty_controller import TTYController
 
 
@@ -179,6 +189,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(1)
     set_color(config.color)
     set_query_color(config.query_color)
+    set_slash_command_color(config.slash_command_color)
     for warning in config_warnings:
         warn(warning)
 
@@ -254,11 +265,18 @@ def main(argv: list[str] | None = None) -> None:
         assert pty_mgr.master_fd is not None
         write_all(pty_mgr.master_fd, data)
 
+    slash_commands = SlashCommandRunner(
+        builtin_commands(config, llm_client, judge),
+        write_to_pty=write_to_pty,
+        stdout_fd=stdout_fd,
+    )
+
     # on_query_submit closes over relay and executor, which are
     # created below; both exist before any input can arrive.
     def on_query_submit(query: str) -> None:
         query_ui.finalize()
-        relay.start_execution(executor.execute(query))
+        runner = slash_commands if is_slash_command(query) else executor
+        relay.start_execution(runner.execute(query))
 
     input_router = InputRouter(
         write_to_pty=write_to_pty,

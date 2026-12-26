@@ -9,9 +9,11 @@ import openai
 import pytest
 from openai.types.chat import ChatCompletionMessage
 from openai.types.chat.chat_completion import ChatCompletion, Choice
+from openai.types.completion_usage import CompletionUsage
 
 from expecto.config import ExpectoConfig
 from expecto.judge import RISK_LEVELS, Judge, JudgeError, stricter
+from expecto.llm_client import TokenUsage
 
 READONLY = '{"risk": "readonly", "reason": ""}'
 
@@ -41,7 +43,9 @@ def _judge(
             message=ChatCompletionMessage.model_construct(
                 role="assistant", content=answer, refusal=None,
             ),
-        )])
+        )], usage=CompletionUsage(
+            prompt_tokens=10, completion_tokens=2, total_tokens=12,
+        ))
 
     setattr(client.chat.completions, "create", fake_create)  # noqa: B010
     return Judge(config, client), captured
@@ -75,6 +79,19 @@ class TestRequest:
         await judge.review(["ls"], "$ ")
         assert captured[0]["model"] == "small"
         assert captured[0]["reasoning_effort"] == "low"
+
+    async def test_follows_a_change_of_the_model(self) -> None:
+        judge, captured = _judge(READONLY, READONLY, "not JSON")
+        await judge.review(["ls"], "$ ")
+        judge._config.model = "other"
+        await judge.review(["ls"], "$ ")
+        with pytest.raises(JudgeError):
+            await judge.review(["ls"], "$ ")
+        assert [r["model"] for r in captured] == ["main-model", "other", "other"]
+        assert judge.usage == {
+            "main-model": TokenUsage(input=10, output=2),
+            "other": TokenUsage(input=20, output=4),
+        }
 
     async def test_effort_can_be_left_out(self) -> None:
         judge, captured = _judge(READONLY, judge_reasoning_effort=None)

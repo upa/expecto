@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal, cast
 
-from expecto.style import DEFAULT_COLOR, parse_color
+from expecto.style import DEFAULT_COLOR, DEFAULT_SLASH_COMMAND_COLOR, parse_color
 
 ReasoningEffortLevel = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
@@ -225,6 +225,17 @@ class _Table:
             return None
         return value
 
+    def take_color(self, key: str) -> str | None:
+        """Consume a "#rrggbb" key, as SGR parameters."""
+        value = self.take_str(key)
+        if value is None:
+            return None
+        try:
+            return parse_color(value)
+        except ValueError as exc:
+            self.warn(key, f"{exc}; using the default")
+            return None
+
     def reject_api_key(self) -> None:
         if "api_key" in self._data:
             self._data.pop("api_key")
@@ -348,6 +359,7 @@ class ExpectoConfig:
     hotkey: int = DEFAULT_HOTKEY
     color: str = DEFAULT_COLOR
     query_color: str | None = None  # None: same as color
+    slash_command_color: str = DEFAULT_SLASH_COMMAND_COLOR
     raw_io_log_file: str | None = None
     log_file: str | None = None
     scrollback_lines: int = 5000
@@ -449,16 +461,12 @@ def _apply_terminal(config: ExpectoConfig, table: _Table) -> None:
             config.hotkey = parse_hotkey(hotkey)
         except ValueError as exc:
             table.warn("hotkey", f"{exc}; using the default")
-    if (color := table.take_str("color")) is not None:
-        try:
-            config.color = parse_color(color)
-        except ValueError as exc:
-            table.warn("color", f"{exc}; using the default")
-    if (query_color := table.take_str("query_color")) is not None:
-        try:
-            config.query_color = parse_color(query_color)
-        except ValueError as exc:
-            table.warn("query_color", f"{exc}; using the default")
+    if (color := table.take_color("color")) is not None:
+        config.color = color
+    if (color := table.take_color("query_color")) is not None:
+        config.query_color = color
+    if (color := table.take_color("slash_command_color")) is not None:
+        config.slash_command_color = color
     if (v := table.take_int("scrollback_lines")) is not None:
         config.scrollback_lines = v
 

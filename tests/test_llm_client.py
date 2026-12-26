@@ -22,7 +22,11 @@ from openai.types.chat.chat_completion_message_function_tool_call import (
     ChatCompletionMessageFunctionToolCall,
     Function,
 )
-from openai.types.completion_usage import CompletionUsage
+from openai.types.completion_usage import (
+    CompletionTokensDetails,
+    CompletionUsage,
+    PromptTokensDetails,
+)
 
 from expecto.config import DEFAULT_CONTEXT_WINDOW, ExpectoConfig
 from expecto.llm_client import (
@@ -36,6 +40,8 @@ from expecto.llm_client import (
     SendKeysParams,
     SYSTEM_PROMPT,
     TOOLS,
+    TokenUsage,
+    add_usage,
     build_system_prompt,
     load_agents_md,
 )
@@ -380,6 +386,37 @@ class TestConversation:
         assert client._prompt_size() >= 1000
 
 
+    async def test_usage_is_summed_by_model(self) -> None:
+        client, captured = _client_with_fake_stream([
+            ([], _completion(_final_message("a"), prompt_tokens=10)),
+            ([], _completion(_final_message("b"))),
+            ([], _completion(_final_message("c"), prompt_tokens=30)),
+        ])
+        assert client.context_tokens()[1]  # an estimate
+        await client.start_query("one", screen_text="$ ")
+        await client.start_query("two", screen_text="$ ")
+        client._config.model = "other"
+        await client.start_query("three", screen_text="$ ")
+        assert [r["model"] for r in captured] == ["gpt-4o", "gpt-4o", "other"]
+        assert client.usage == {
+            "gpt-4o": TokenUsage(input=10), "other": TokenUsage(input=30),
+        }
+        assert client.context_tokens() == (30, False)
+
+
+def test_add_usage_counts_the_details() -> None:
+    totals: dict[str, TokenUsage] = {}
+    usage = CompletionUsage(
+        prompt_tokens=10, completion_tokens=5, total_tokens=15,
+        prompt_tokens_details=PromptTokensDetails(cached_tokens=8),
+        completion_tokens_details=CompletionTokensDetails(reasoning_tokens=3),
+    )
+    add_usage(totals, "m", usage)
+    add_usage(totals, "m", usage)
+    add_usage(totals, "m", None)
+    assert totals == {"m": TokenUsage(input=20, cached=16, output=10, reasoning=6)}
+
+
 class TestCompaction:
     def _client_for_compaction(
         self,
@@ -401,6 +438,9 @@ class TestCompaction:
             )
             return ChatCompletion.model_construct(
                 choices=[Choice.model_construct(message=message)],
+                usage=CompletionUsage(
+                    prompt_tokens=100, completion_tokens=20, total_tokens=120,
+                ),
             )
 
         setattr(client._client.chat.completions, "parse", fake_parse)  # noqa: B010
@@ -428,6 +468,10 @@ class TestCompaction:
         assert _msg(compact_messages[0])["content"] == SYSTEM_PROMPT
         assert _msg(compact_messages[1])["content"] == "old query"
         assert _msg(compact_messages[-1])["content"] == COMPACT_REQUEST
+
+        # Its tokens count, and the size of the new history is estimated.
+        assert client.usage == {"gpt-4o": TokenUsage(input=100, output=20)}
+        assert client.context_tokens()[1]
 
         # The history restarted: system + the new query carrying the
         # summary and the full screen.

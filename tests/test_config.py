@@ -418,6 +418,16 @@ settle_ms = true
         assert any("color" in w for w in warnings)
 
 
+    def test_slash_command_color(self, isolated_home: Path, tmp_path: Path) -> None:
+        for value, expected, warned in (
+            ("#ffcc00", "38;2;255;204;0", False), ("", "36", False), ("red", "36", True),
+        ):
+            config, warnings = _load_toml(
+                tmp_path, f'[terminal]\nslash_command_color = "{value}"\n',
+            )
+            assert config.slash_command_color == expected
+            assert any("slash_command_color" in w for w in warnings) == warned
+
     def test_query_color(self, isolated_home: Path, tmp_path: Path) -> None:
         config, warnings = _load_toml(tmp_path, '[terminal]\nquery_color = "#ffcc00"\n')
         assert config.query_color == "38;2;255;204;0"

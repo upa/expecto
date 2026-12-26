@@ -19,7 +19,7 @@ build, the tests, the type check, the source map and the conventions.
 | `README.md` | overview, installation, usage and configuration for users |
 | `docs/Development.md` | commands, tests, source map, conventions |
 | `docs/Design.md` | purpose, operation, concurrency, session lifecycle, safety and its open issues, limitations, TODO; start here for the design |
-| `docs/Terminal.md` | the hotkey, terminal responses, the query line, screen capture, display |
+| `docs/Terminal.md` | the hotkey, terminal responses, the query line, screen capture, display, slash commands |
 | `docs/Execution.md` | the execution loop, terminal tools, settle detection, the safeguard for `run_command`, interrupts, system prompt |
 | `docs/Conversation.md` | the message history, prompt cache, compaction |
 | `docs/Config.md` | configuration files, precedence, environment variables, errors |

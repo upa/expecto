@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Literal
 import openai
 from pydantic import BaseModel
 
-from expecto.llm_client import append_log_entry
+from expecto.llm_client import TokenUsage, add_usage, append_log_entry
 
 if TYPE_CHECKING:
     from openai.types.chat import ChatCompletionMessageParam
@@ -127,13 +127,15 @@ class Judge:
 
     def __init__(self, config: ExpectoConfig, client: openai.AsyncOpenAI) -> None:
         self._client = client
-        self._model = config.judge_model or config.model
+        self._config = config
         self._reasoning_effort = config.judge_reasoning_effort
         self._timeout_s: float = config.judge_timeout_ms / 1000
         self._log_file = config.log_file
         self._messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": JUDGE_PROMPT},
         ]
+        # Tokens used in the whole session, by model.
+        self.usage: dict[str, TokenUsage] = {}
         self._goals: list[str] = []
         self._events: list[str] = []
 
@@ -173,13 +175,14 @@ class Judge:
             + f"\n\n## Commands to Review\n{_encode(commands)}"
         )
         self._events = []
+        model = self._config.judge_model or self._config.model
         self._messages.append({"role": "user", "content": content})
         append_log_entry(self._log_file, {
-            "type": "judge_request", "model": self._model, "review": content,
+            "type": "judge_request", "model": model, "review": content,
         })
         try:
             async with asyncio.timeout(self._timeout_s):
-                review = await self._request()
+                review = await self._request(model)
         except TimeoutError:
             error = f"timed out after {self._timeout_s:g}s"
         except openai.OpenAIError as exc:
@@ -194,9 +197,9 @@ class Judge:
         append_log_entry(self._log_file, {"type": "judge_error", "error": error})
         raise JudgeError(error)
 
-    async def _request(self) -> CommandReview:
+    async def _request(self, model: str) -> CommandReview:
         response = await self._client.chat.completions.create(
-            model=self._model,
+            model=model,
             messages=self._messages,
             response_format=_RESPONSE_FORMAT,
             reasoning_effort=(
@@ -205,6 +208,7 @@ class Judge:
                 else openai.omit
             ),
         )
+        add_usage(self.usage, model, response.usage)
         message = response.choices[0].message
         if not message.content:
             raise ValueError(message.refusal or "empty answer")

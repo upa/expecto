@@ -32,6 +32,7 @@ End-to-end tests run a real expecto against llama.cpp's `llama-server` with a sm
 | `input_router` | state machine, hotkey, query-line editing | `Terminal.md` |
 | `response_filter` | terminal responses in the input | `Terminal.md` |
 | `query_ui` | query prompt | `Terminal.md` |
+| `slash_commands` | commands to expecto itself, such as `/model` | `Terminal.md` |
 | `screen_buffer` | screen capture, new output | `Terminal.md` |
 | `style` | colors of expecto's own text | `Terminal.md` |
 | `executor` | execution loop | `Execution.md` |

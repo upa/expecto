@@ -15,7 +15,7 @@ Non-goals: Windows, GUI or TUI dashboards, multiplexer features, secret manageme
       +-------(final answer, error, or Ctrl-C)--------+
 ```
 
-passthrough relays bytes in both directions and records the screen. query collects the request, and executing runs the LLM's command-execute-observe loop (`Execution.md`). In query and executing, expecto withholds user input from the child.
+passthrough relays bytes in both directions and records the screen. query collects the request, and executing runs the LLM's command-execute-observe loop (`Execution.md`) or a slash command (`Terminal.md`). In query and executing, expecto withholds user input from the child.
 
 The conversation continues across queries for the entire session, however an execution ends (`Conversation.md`).
 

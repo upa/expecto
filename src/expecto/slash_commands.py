@@ -1,0 +1,149 @@
+"""Commands to expecto itself, typed into the query line as "/name [args]"."""
+from __future__ import annotations
+
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, cast
+
+from expecto.config import REASONING_EFFORT_LEVELS, ReasoningEffortLevel
+from expecto.fdio import write_all
+from expecto.style import sgr
+
+if TYPE_CHECKING:
+    from expecto.config import ExpectoConfig
+    from expecto.judge import Judge
+    from expecto.llm_client import LLMClient, TokenUsage
+
+# The /effort argument for the model's own default, which config.toml
+# writes as an empty string.
+_DEFAULT_EFFORT = "default"
+
+_COMMAND_LINE = re.compile(r"/(?P<name>\S*)\s*(?P<args>.*)")
+
+
+def is_slash_command(text: str) -> bool:
+    """Whether the text of the query line is a command to expecto rather
+    than a query to the agent."""
+    return text.startswith("/")
+
+
+@dataclass(frozen=True)
+class SlashCommand:
+    name: str
+    args: str  # as shown by /help; empty: takes none
+    summary: str
+    # Takes the text after the name and returns the lines to show.
+    run: Callable[[str], Awaitable[str]]
+
+
+class SlashCommandError(Exception):
+    """A command that cannot run as typed; the message is for the user."""
+
+
+class SlashCommandRunner:
+    def __init__(
+        self,
+        commands: list[SlashCommand],
+        write_to_pty: Callable[[bytes], None],
+        stdout_fd: int,
+    ) -> None:
+        self._commands: dict[str, SlashCommand] = {c.name: c for c in commands}
+        self._write_to_pty = write_to_pty
+        self._stdout_fd = stdout_fd
+
+    async def execute(self, text: str) -> None:
+        """Run one command and show its result. Runs as the relay's
+        execution task, like a query."""
+        try:
+            try:
+                mark, message = "●", await self._run(text)
+            except SlashCommandError as exc:
+                mark, message = "!", str(exc)
+            shown = "".join(f"\r\n{mark} {line}" for line in message.splitlines())
+            write_all(self._stdout_fd, f"{sgr()}{shown}\x1b[0m".encode())
+        finally:
+            # Have the program on the terminal show a fresh prompt.
+            self._write_to_pty(b"\n")
+
+    async def _run(self, text: str) -> str:
+        match = _COMMAND_LINE.fullmatch(text.strip())
+        assert match is not None, "not a slash command"
+        name, args = match["name"], match["args"]
+        command = self._commands.get(name)
+        if command is None:
+            raise SlashCommandError(
+                f"unknown command: /{name} "
+                "(see /help, or start with a space to ask the agent)",
+            )
+        if args and not command.args:
+            raise SlashCommandError(f"/{name} takes no argument")
+        return await command.run(args)
+
+
+def builtin_commands(
+    config: ExpectoConfig, llm: LLMClient, judge: Judge,
+) -> list[SlashCommand]:
+    async def model(args: str) -> str:
+        old = config.model
+        if not args:
+            return f"model: {old}"
+        if len(args.split()) > 1:
+            raise SlashCommandError(f"/model takes one name, got {args!r}")
+        config.model = args
+        return f"model: {old} -> {args}"
+
+    async def effort(args: str) -> str:
+        old = config.openai_reasoning_effort or _DEFAULT_EFFORT
+        choices = ", ".join([*REASONING_EFFORT_LEVELS, _DEFAULT_EFFORT])
+        if not args:
+            return f"effort: {old} (choices: {choices})"
+        if args == _DEFAULT_EFFORT:
+            config.openai_reasoning_effort = None
+        elif args in REASONING_EFFORT_LEVELS:
+            config.openai_reasoning_effort = cast("ReasoningEffortLevel", args)
+        else:
+            raise SlashCommandError(
+                f"effort must be one of {choices}; got {args!r}",
+            )
+        return f"effort: {old} -> {args}"
+
+    async def usage(_args: str) -> str:
+        lines = [
+            f"{role} ({name}): {_format_usage(total)}"
+            for role, totals in (("agent", llm.usage), ("risk judge", judge.usage))
+            for name, total in totals.items()
+        ]
+        return "\n".join(lines) or "no token usage reported yet"
+
+    async def context(_args: str) -> str:
+        tokens, estimated = llm.context_tokens()
+        window, _ = config.context_window()
+        return (
+            f"context: {'about ' if estimated else ''}{tokens} of {window} tokens "
+            f"({tokens * 100 // window}%), compacted at "
+            f"{config.compact_thresh_percent}%"
+        )
+
+    async def show_help(_args: str) -> str:
+        return "\n".join(
+            f"/{c.name}{' ' if c.args else ''}{c.args}: {c.summary}" for c in commands
+        )
+
+    commands = [
+        SlashCommand("model", "[name]", "show or change the model", model),
+        SlashCommand("effort", "[level]", "show or change the reasoning effort", effort),
+        SlashCommand("usage", "", "show the tokens used in this session", usage),
+        SlashCommand("context", "", "show how full the context window is", context),
+        SlashCommand("help", "", "list the commands", show_help),
+    ]
+    return commands
+
+
+def _format_usage(usage: TokenUsage) -> str:
+    cached = f" (cached {usage.cached})" if usage.cached else ""
+    reasoning = f" (reasoning {usage.reasoning})" if usage.reasoning else ""
+    return (
+        f"input {usage.input} tokens{cached}, "
+        f"output {usage.output} tokens{reasoning}"
+    )
