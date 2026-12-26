@@ -354,7 +354,10 @@ class TestStoredApprovals:
         session.approvals_path.mkdir()
         session.judge.risk = "unknown"
         assert await self._answer(session, b"a", "./run.sh") is Decision.RUN
-        assert "allowed for this session only" in "".join(session.screen())
+        session.screen()
+        shown = session.raw.decode()
+        assert "! Error: Failed to save the approval" in shown
+        assert "Allowed for this session only" in shown
 
 
 class TestDrawing:

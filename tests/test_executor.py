@@ -440,7 +440,7 @@ class TestExecution:
         await harness.wait_done()
 
         assert harness.pty_written == [b"\n"]
-        assert b"[expecto: empty response]" in harness.output()
+        assert "! Error: empty response from the LLM".encode() in harness.output()
 
     async def test_two_steps(self, make_harness: MakeHarness) -> None:
         """LLM calls run_command then returns done — settle wait between steps."""
@@ -587,7 +587,7 @@ class TestExecution:
         await harness.wait_done()
 
         assert fake_llm.step_count == 1
-        assert b"[expecto: interrupted]" in harness.output()
+        assert "● interrupted".encode() in harness.output()
 
     async def test_ctrl_c_during_llm_call(self, make_harness: MakeHarness) -> None:
         """Ctrl-C while the LLM call is in flight cancels the request
@@ -620,7 +620,7 @@ class TestExecution:
 
         assert harness.pty_written == [b"\n"]  # no command was injected
         assert fake_llm.was_cancelled  # the in-flight call was truly cancelled
-        assert b"[expecto: interrupted]" in harness.output()
+        assert "● interrupted".encode() in harness.output()
 
     async def test_thinking_indicator(self, make_harness: MakeHarness) -> None:
         """The spinner's first frame is shown while the LLM call is in flight."""
@@ -882,7 +882,7 @@ class TestTypingInterval:
         harness.user_types(b"\x03")
         await harness.wait_done()
 
-        assert b"[expecto: interrupted]" in harness.output()
+        assert "● interrupted".encode() in harness.output()
         typed = harness.pty_written.count(b"x")
         assert 2 <= typed < len(command)
         assert len(fake_llm.tool_outputs) == 1
@@ -1015,7 +1015,8 @@ class TestStreamingFinalDisplay:
 
         out = harness.output()
         assert b"[partial answer" in out
-        assert b"partial answer\x1b[0m\r\n\x1b[90m[expecto: interrupted]" in out
+        assert b"partial answer\x1b[0m" in out
+        assert "\r\x1b[90m● interrupted\x1b[0m".encode() in out
 
     async def test_narration_before_tool_call_is_closed(self, make_harness: MakeHarness) -> None:
         """Text streamed in a response that also carries a tool call is
@@ -1057,7 +1058,7 @@ class TestLoadSkill:
         assert call_id == "call_1"
         assert "1. show bgp summary" in output
         assert harness.pty_written == [b"\n"]
-        assert b"[expecto: skill bgp]" in harness.output()
+        assert "▸ skill: bgp\x1b[0m".encode() in harness.output()
 
     async def test_bundled_file_is_read_locally(
         self, make_harness: MakeHarness, tmp_path: Path,
@@ -1083,7 +1084,7 @@ class TestLoadSkill:
         _, output = fake_llm.tool_outputs[0]
         assert "confirm the peer address" in output
         assert harness.pty_written == [b"\n"]
-        assert b"[expecto: skill bgp/checklist.md]" in harness.output()
+        assert "▸ skill: bgp/checklist.md".encode() in harness.output()
 
     async def test_unreadable_bundled_file_lists_what_exists(
         self, make_harness: MakeHarness, tmp_path: Path,
@@ -1144,7 +1145,7 @@ class TestMCPToolCalls:
         # No command was injected: only the prompt nudge and final newline.
         assert harness.pty_written == [b"\n"]
         out = harness.output()
-        assert b"[expecto: mcp DOCS.search]" in out
+        assert "▸ mcp: DOCS.search".encode() in out
         assert b"[found it]" in out
 
     async def test_without_a_server_the_call_is_answered_with_an_error(
@@ -1180,7 +1181,7 @@ class TestMCPToolCalls:
 
         assert [c for c, _ in fake_llm.tool_outputs] == ["call_1"]
         assert "interrupted" in fake_llm.tool_outputs[0][1]
-        assert b"[expecto: interrupted]" in harness.output()
+        assert "● interrupted".encode() in harness.output()
 
 
 class TestTruncateMiddle:
@@ -1345,7 +1346,7 @@ class TestRunCommandReview:
 
         assert fake_llm.step_count == 5
         assert len(fake_llm.tool_outputs) == 5
-        assert b"[expecto: stopped: declined 3 times]" in harness.output()
+        assert "● stopped: declined 3 times".encode() in harness.output()
 
     async def test_delay_runs_without_an_answer(self, make_harness: MakeHarness) -> None:
         fake_llm = FakeLLMClient(results=[
@@ -1413,7 +1414,7 @@ class TestRunCommandReview:
         await harness.wait_done()
 
         assert harness.pty_written == [b"\n"]
-        assert b"[expecto: interrupted]" in harness.output()
+        assert "● interrupted".encode() in harness.output()
         assert "interrupted" in fake_llm.tool_outputs[0][1]
         assert judge.events[-1] == "commands interrupted by the user after 0 of 1"
 
@@ -1428,7 +1429,7 @@ class TestRunCommandReview:
         await harness.wait_done()
 
         assert b"reload\n" not in harness.pty_written
-        assert b"[expecto: interrupted]" in harness.output()
+        assert "● interrupted".encode() in harness.output()
 
     async def test_other_tools_are_recorded_as_events(
         self, make_harness: MakeHarness,
@@ -1642,7 +1643,7 @@ class TestConversationIntegrity:
         await _until(lambda: b"sleep 100\n" in harness.pty_written)
         harness.user_types(b"\x03")
         await harness.wait_done()
-        assert b"[expecto: interrupted]" in harness.output()
+        assert "● interrupted".encode() in harness.output()
 
         assert len(fake_llm.tool_outputs) == 1
         call_id, output = fake_llm.tool_outputs[0]

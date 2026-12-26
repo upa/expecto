@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import os
 import unicodedata
 from typing import TYPE_CHECKING
 
 from expecto.fdio import write_all
 from expecto.slash_commands import is_slash_command
-from expecto.style import query_sgr, slash_command_sgr
+from expecto.style import query_sgr, slash_command_sgr, terminal_columns
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -118,7 +117,7 @@ class QueryModeUI:
         elif cursor < self._cursor:
             # A character sits at the target, so it is never in the
             # pending-wrap state the end of a full row would be.
-            cols = self._get_cols()
+            cols = terminal_columns(self._stdout_fd)
             offset = self._offset(cursor)
             self._move_to(offset // cols, offset % cols)
         self._cursor = cursor
@@ -151,14 +150,7 @@ class QueryModeUI:
         written. Writing that ends exactly at the right margin leaves the
         cursor on the same row (deferred wrap), not the next."""
         offset = self._offset(cursor)
-        return (offset - 1) // self._get_cols() if offset > 0 else 0
-
-    def _get_cols(self) -> int:
-        try:
-            cols = os.get_terminal_size(self._stdout_fd).columns
-        except OSError:
-            cols = 80
-        return cols if cols > 0 else 80
+        return (offset - 1) // terminal_columns(self._stdout_fd) if offset > 0 else 0
 
     def _write(self, data: bytes) -> None:
         write_all(self._stdout_fd, data)

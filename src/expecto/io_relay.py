@@ -7,13 +7,17 @@ from typing import IO, TYPE_CHECKING
 
 from expecto.fdio import write_all
 from expecto.settle import SettleResult, wait_settle
-from expecto.style import sgr
+from expecto.style import Mark, one_line, show
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine
 
     from expecto.input_router import InputRouter
     from expecto.screen_buffer import ScreenBuffer
+
+
+# The most characters shown of the error that ended an execution.
+_ERROR_MAX_CHARS = 400
 
 
 class IORelay:
@@ -159,8 +163,11 @@ class IORelay:
             return
         exc = task.exception()
         if exc is not None and self._stdout_fd >= 0:
-            msg = f"\r\n{sgr()}[expecto: error: {exc!r}]\x1b[0m\r\n"
-            write_all(self._stdout_fd, msg.encode())
+            show(
+                self._stdout_fd, Mark.PROBLEM,
+                f"Error: {type(exc).__name__}: {one_line(str(exc), _ERROR_MAX_CHARS)}",
+                end="\r\n",
+            )
 
     # --- fd callbacks ---
 

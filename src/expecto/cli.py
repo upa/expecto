@@ -31,6 +31,7 @@ from expecto.slash_commands import (
     is_slash_command,
 )
 from expecto.style import (
+    Mark,
     set_color,
     set_query_color,
     set_slash_command_color,
@@ -140,23 +141,24 @@ def load_env(env_file: str | None = None, config_dir: str | None = None) -> None
     load_dotenv(default_env_file(config_dir))
 
 
-def status(message: str) -> None:
-    """Write one of expecto's own lines to the terminal, in the same gray
-    bracketed form as its in-session messages. Redirected output gets the
-    plain form, so no escape sequences land in a log file."""
+def status(message: str, mark: Mark = Mark.NOTICE) -> None:
+    """Write one of expecto's own lines to the terminal. Unlike the lines
+    within a session it names expecto, because it appears mixed with the
+    output of the outer shell. Redirected output gets the plain form, so no
+    escape sequences land in a log file."""
     if sys.stderr.isatty():
-        print(f"{sgr()}[expecto: {message}]\x1b[0m", file=sys.stderr)
+        print(f"{sgr()}{mark} expecto: {message}\x1b[0m", file=sys.stderr)
     else:
         print(f"expecto: {message}", file=sys.stderr)
 
 
 def warn(message: str) -> None:
-    status(f"warning: {message}")
+    status(f"warning: {message}", Mark.PROBLEM)
 
 
 def fail(message: str) -> None:
     """Report a startup problem. The caller exits."""
-    status(f"error: {message}")
+    status(f"error: {message}", Mark.PROBLEM)
 
 
 def main(argv: list[str] | None = None) -> None:

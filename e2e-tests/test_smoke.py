@@ -36,8 +36,8 @@ class TestExpectoPassthrough:
         session start and termination messages."""
         expecto_session.wait_prompt()
         assert (
-            b"[expecto: session started "
-            b"(model: qwen3-0.6b, ctxlen: 128000 by default)]"
+            "● expecto: session started "
+            "(model: qwen3-0.6b, ctxlen: 128000 by default)".encode()
             in expecto_session.output
         )
         expecto_session.send(b"echo hello-e2e\r")
@@ -48,7 +48,7 @@ class TestExpectoPassthrough:
         expecto_session.send(b"exit\r")
         # Read the message while the pty is still open; the process exits
         # immediately after writing it.
-        expecto_session.expect(b"[expecto: session terminated]", timeout=15)
+        expecto_session.expect("● expecto: session terminated".encode(), timeout=15)
         assert expecto_session.wait_exit(timeout=15) == 0
 
 

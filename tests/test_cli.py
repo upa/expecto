@@ -1,9 +1,11 @@
 import os
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from expecto.cli import load_env, main
+from expecto.cli import fail, load_env, main, status, warn
 from expecto.pty_manager import NESTING_ENV_VAR
 
 
@@ -117,6 +119,26 @@ class TestLoadEnv:
         monkeypatch.setenv("EXPECTO_TEST_VAR", "from_shell")
         load_env()
         assert os.environ["EXPECTO_TEST_VAR"] == "from_shell"
+
+
+class TestStatus:
+    @pytest.mark.parametrize(
+        ("write", "line"),
+        [
+            (status, "● expecto: hello"),
+            (warn, "! expecto: warning: hello"),
+            (fail, "! expecto: error: hello"),
+        ],
+    )
+    def test_marked_on_a_terminal_only(
+        self, write: Callable[[str], None], line: str,
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        write("hello")
+        assert capsys.readouterr().err == line[2:] + "\n"
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        write("hello")
+        assert capsys.readouterr().err == f"\x1b[90m{line}\x1b[0m\n"
 
 
 class TestStartupErrors:

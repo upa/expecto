@@ -27,7 +27,7 @@ from expecto.mcp_client import TOOL_NAME_PREFIX
 from expecto.safeguard import Decision, check_commands, stop_reason
 from expecto.settle import SettleResult
 from expecto.skills import render_skill, render_skill_file
-from expecto.style import sgr, spinner
+from expecto.style import Mark, fresh_line, sgr, show, spinner
 
 T = TypeVar("T")
 
@@ -285,7 +285,11 @@ class Executor:
                     elif result.final_text:
                         self._show_final(result.final_text)
                     else:
-                        self._show_end("empty response")
+                        show(
+                            self._stdout_fd, Mark.PROBLEM,
+                            "Error: empty response from the LLM",
+                            start=fresh_line(self._stdout_fd),
+                        )
                     return
                 # Text alongside tool calls (the model narrating before a
                 # call) has already been streamed; end the open message.
@@ -300,7 +304,11 @@ class Executor:
                                 self._llm.add_tool_output(
                                     missed.call_id, DECLINED_TOOL_OUTPUT,
                                 )
-                            self._show_end(f"stopped: declined {MAX_DECLINES} times")
+                            show(
+                                self._stdout_fd, Mark.NOTICE,
+                                f"stopped: declined {MAX_DECLINES} times",
+                                start=fresh_line(self._stdout_fd),
+                            )
                             return
                 except asyncio.CancelledError:
                     # _run_tool_call records its own call on every exit
@@ -314,10 +322,13 @@ class Executor:
         except asyncio.CancelledError:
             if stream is not None and stream.started:
                 # Keep the partially streamed text on screen (rewinding is
-                # unreliable once it may have scrolled); just end the gray
-                # and break the line before the interrupted note.
-                write_all(self._stdout_fd, b"\x1b[0m\r\n")
-            self._show_end("interrupted")
+                # unreliable once it may have scrolled); just end the gray.
+                write_all(self._stdout_fd, b"\x1b[0m")
+            # The child's echo of the Ctrl-C sent below goes to its own line.
+            show(
+                self._stdout_fd, Mark.NOTICE, "interrupted",
+                start=fresh_line(self._stdout_fd), end="\r\n" if self._typed else "",
+            )
             if self._typed:
                 # A silent command looks finished, so whether one is still
                 # running is unknown.
@@ -590,7 +601,7 @@ class Executor:
             return
 
         label = f"{skill.name}/{params.file}" if params.file else skill.name
-        self._write_gray(f"\r\n[expecto: skill {label}]\r\n")
+        show(self._stdout_fd, Mark.ACTION, f"skill: {label}", end="\r\n")
 
         if not params.file:
             self._llm.add_tool_output(call_id, render_skill(skill))
@@ -619,7 +630,10 @@ class Executor:
             return
 
         self._judge.record_mcp_call(params.name, params.arguments)
-        self._write_gray(f"\r\n[expecto: mcp {_mcp_label(params.name)}]\r\n")
+        show(
+            self._stdout_fd, Mark.ACTION, f"mcp: {_mcp_label(params.name)}",
+            end="\r\n",
+        )
         try:
             output = await self._thinking(
                 self._mcp.call(params.name, params.arguments),
@@ -631,9 +645,6 @@ class Executor:
         if shown != output:
             shown += _truncation_note(output, MCP_TRUNCATION_HINT)
         self._llm.add_tool_output(call_id, shown)
-
-    def _show_end(self, label: str) -> None:
-        self._write_gray(f"[expecto: {label}]")
 
     def _show_final(self, text: str) -> None:
         """Show a final response that did not arrive via streaming."""

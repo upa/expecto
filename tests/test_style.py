@@ -1,20 +1,31 @@
 from __future__ import annotations
 
+import fcntl
+import os
+import pty
+import struct
+import termios
+import tty
 from collections.abc import Iterator
 
+import pyte
 import pytest
 
 from expecto import style
 from expecto.style import (
     DEFAULT_COLOR,
     DEFAULT_SLASH_COMMAND_COLOR,
+    Mark,
+    fresh_line,
     parse_color,
     query_sgr,
     set_color,
     set_query_color,
     set_slash_command_color,
     sgr,
+    show,
     slash_command_sgr,
+    terminal_columns,
 )
 
 
@@ -77,3 +88,32 @@ def test_slash_command_color_is_independent() -> None:
     assert slash_command_sgr() == "\x1b[36m"
     set_slash_command_color("35")
     assert slash_command_sgr() == "\x1b[35m"
+
+
+class TestShow:
+    @pytest.fixture
+    def fds(self) -> Iterator[tuple[int, int]]:
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 5, 20, 0, 0))
+        tty.setraw(slave)
+        yield master, slave
+        os.close(master)
+        os.close(slave)
+
+    def test_marks_each_line(self, fds: tuple[int, int]) -> None:
+        master, slave = fds
+        show(slave, Mark.PROBLEM, "one\ntwo", end="\r\n")
+        assert os.read(master, 4096) == b"\r\n\x1b[90m! one\r\n! two\x1b[0m\r\n"
+
+    @pytest.mark.parametrize(
+        ("before", "row"),
+        [("", 0), ("x\r\n", 1), ("x", 1), ("x" * 19, 1), ("x" * 20, 1), ("あ" * 10, 1)],
+    )
+    def test_fresh_line(self, fds: tuple[int, int], before: str, row: int) -> None:
+        master, slave = fds
+        assert terminal_columns(slave) == 20
+        show(slave, Mark.NOTICE, "done", start=fresh_line(slave))
+        screen = pyte.Screen(20, 5)
+        pyte.Stream(screen).feed(before + os.read(master, 4096).decode())
+        assert screen.display[row].rstrip() == "● done"
+        assert not "".join(screen.display[row + 1 :]).strip()

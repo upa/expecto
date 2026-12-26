@@ -86,7 +86,7 @@ class TestCancelDuringLLMStep:
         session.enter_query("Use the run_command tool to run: echo NEVER_RUN_MARKER")
         session.expect("⠋".encode(), timeout=60)
         session.send(b"\x03")  # Ctrl-C
-        session.expect(b"[expecto: interrupted]", timeout=60)
+        session.expect("● interrupted".encode(), timeout=60)
 
         # Passthrough is alive again.
         start = session.cursor()
@@ -139,7 +139,7 @@ class TestDestructiveConfirmation:
         answered = 1
         deadline = time.time() + LLM_TIMEOUT
         while not (
-            b"[expecto: stopped: declined" in session.output
+            "● stopped: declined".encode() in session.output
             or any(_final_response_logged(e) for e in session.read_log())
         ):
             assert time.time() < deadline, (
@@ -376,7 +376,7 @@ class TestMCP:
             "then tell me what it returned.",
         )
         # The dispatch is announced on the terminal...
-        session.expect(b"[expecto: mcp e2e.get_marker]", timeout=LLM_TIMEOUT)
+        session.expect("▸ mcp: e2e.get_marker".encode(), timeout=LLM_TIMEOUT)
         # ...and the tool's result is recorded in the conversation (it is
         # never printed to the terminal by expecto itself, so this part
         # is asserted on the log).
@@ -411,7 +411,7 @@ class TestSkills:
             "then follow its instructions.",
         )
         # The dispatch is announced on the terminal...
-        session.expect(b"[expecto: skill e2e-skill]", timeout=LLM_TIMEOUT)
+        session.expect("▸ skill: e2e-skill".encode(), timeout=LLM_TIMEOUT)
         # ...and following the loaded instructions runs the command.
         session.expect(b"\rSKILL_MARKER_777", timeout=LLM_TIMEOUT)
 

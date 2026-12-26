@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import re
+import unicodedata
 from collections.abc import AsyncIterator, Callable
+from enum import StrEnum
 
 from expecto.fdio import write_all
 
 # The color in which expecto writes for itself — the query prompt,
-# [expecto: ...] messages, the echoed command, and the LLM's answer —
+# its marked lines, the echoed command, and the LLM's answer —
 # so it is distinguishable at a glance from what the terminal produced
 # (docs/Terminal.md §6). Set once at startup from config.toml's `color`.
 # The default is an SGR parameter rather than an RGB value, so that it
@@ -62,6 +65,49 @@ def set_slash_command_color(params: str) -> None:
 def sgr() -> str:
     """The escape sequence that switches the outer tty to expecto's color."""
     return _sgr
+
+
+class Mark(StrEnum):
+    """What a line of expecto's own begins with (docs/Terminal.md §6)."""
+
+    ACTION = "▸"  # what the agent is about to do
+    NOTICE = "●"  # a notice or a result
+    PROBLEM = "!"  # a risk, a warning, or an error
+
+
+def show(
+    fd: int, mark: Mark, text: str, *, start: str = "\r\n", end: str = "",
+) -> None:
+    """Write text to the user's terminal, each line after the mark."""
+    lines = "\r\n".join(f"{mark} {line}" for line in text.splitlines())
+    write_all(fd, f"{start}{sgr()}{lines}\x1b[0m{end}".encode())
+
+
+def is_hidden(ch: str) -> bool:
+    """Whether a character shows nothing or reorders the text around it."""
+    return unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp")
+
+
+def one_line(text: str, max_chars: int) -> str:
+    """Text from an LLM or a backend, made safe to show in one line."""
+    cleaned = "".join(" " if is_hidden(ch) else ch for ch in text)
+    cleaned = " ".join(cleaned.split())
+    return cleaned if len(cleaned) <= max_chars else cleaned[:max_chars] + "..."
+
+
+def terminal_columns(fd: int) -> int:
+    try:
+        cols = os.get_terminal_size(fd).columns
+    except OSError:
+        cols = 80
+    return cols if cols > 0 else 80
+
+
+def fresh_line(fd: int) -> str:
+    """Move to the start of a line, unless the cursor is already there.
+
+    A full row of spaces wraps to the next row, except from column 0."""
+    return " " * terminal_columns(fd) + "\r"
 
 
 @contextlib.asynccontextmanager

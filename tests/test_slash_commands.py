@@ -40,7 +40,7 @@ class Terminal:
         self.fd = -1
         with open(self._read_fd, "rb", closefd=False) as f:
             shown = f.read().decode()
-        assert shown.startswith("\x1b[90m\r\n")
+        assert shown.startswith("\r\n\x1b[90m")
         assert shown.endswith("\x1b[0m")
         return shown[7:-4].split("\r\n")
 

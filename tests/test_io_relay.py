@@ -303,7 +303,7 @@ class TestExecutionTask:
 
     async def test_execution_error_reported_and_state_restored(self, make_session: MakeSession) -> None:
         async def failing_execution() -> None:
-            raise RuntimeError("boom")
+            raise RuntimeError("boom\n\x1b[31m<html>" + "x" * 1000)
 
         def on_submit(query: str) -> None:
             session.relay.start_execution(failing_execution())
@@ -315,8 +315,9 @@ class TestExecutionTask:
         await _settle_pump()
         assert router.state == State.PASSTHROUGH
         out = session.screen_output()
-        assert b"[expecto: error:" in out
-        assert b"boom" in out
+        line = out[out.index(b"! Error: "):].split(b"\x1b[0m\r\n")[0]
+        assert line.startswith(b"! Error: RuntimeError: boom [31m<html>xxx")
+        assert len(line) < 500
 
     async def test_run_cancels_execution_task_on_eof(self, make_session: MakeSession) -> None:
         cancelled = asyncio.Event()

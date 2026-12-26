@@ -328,11 +328,11 @@ An approval matches the exact text. As long as the final level is still `unknown
 
 ## 7. Interrupts
 
-Ctrl-C cancels the execution at any point, including during a confirmation, restores the display, and shows `[expecto: interrupted]`. If the execution has run `run_command` or `send_keys`, Ctrl-C also goes to the child process. A silent command looks finished, so expecto cannot tell whether one is still running, and Ctrl-C at an idle shell prompt is harmless.
+Ctrl-C cancels the execution at any point, including during a confirmation, restores the display, and shows `● interrupted`. If the execution has run `run_command` or `send_keys`, Ctrl-C also goes to the child process. A silent command looks finished, so expecto cannot tell whether one is still running, and Ctrl-C at an idle shell prompt is harmless.
 
 expecto discards all other keys pressed during an execution, except responses to a confirmation (§6.8).
 
-Any other failure, such as an API error, ends the execution with `[expecto: error: ...]`.
+Any other failure, such as an API error, ends the execution with `! Error: ...`.
 
 ## 8. System prompt
 

@@ -46,9 +46,9 @@ expecto erases the spinner once, when the answer starts streaming. It erases not
 
 ## 6. expecto's own messages
 
-A notice from expecto has the form `[expecto: ...]`. In the confirmation of commands (`Execution.md`) and the output of slash commands, each line begins with a symbol instead, which is easier to read: `▸` for a command about to run, `●` for a result, and `!` for a risk or an error. The LLM's final answer appears as `[...]` without the prefix because the agent is speaking, not expecto. `color`, `query_color`, and `slash_command_color` set the colors.
+Each message from expecto begins with a symbol: `▸` for what the agent is about to do, `●` for a notice or a result, and `!` for a risk, a warning, or an error. It always starts at the left edge, so expecto moves to a new line first when the cursor is in the middle of a line. The LLM's final answer appears as `[...]` without a symbol because the agent is speaking, not expecto. `color`, `query_color`, and `slash_command_color` set the colors.
 
-Startup messages go to stderr. When stderr is not a terminal, expecto writes them as plain text so logs stay free of escape sequences.
+Messages at the start and the end of the session go to stderr. They appear mixed with the output of the outer shell, so `expecto:` follows the symbol. When stderr is not a terminal, expecto writes them as plain text without the symbol so logs stay free of escape sequences.
 
 ## 7. Slash commands
 

@@ -25,4 +25,4 @@ expecto offers `load_skill` only when skills exist. It takes `name` and `file`, 
 
 expecto reads skill files itself instead of having the LLM use `run_command`, because they live on the machine running expecto while the terminal may be on another host. For the same reason, expecto never tells the LLM the local path. `file` must stay inside the skill directory even after resolving symbolic links, because `load_skill` is not a general file reader.
 
-expecto shows each load as `[expecto: skill <name>]`. Errors list the available skills or files so the LLM can correct itself. expecto does not cap result size.
+expecto shows each load as `▸ skill: <name>`. Errors list the available skills or files so the LLM can correct itself. expecto does not cap result size.

@@ -8,6 +8,7 @@ import termios
 import pyte
 
 from expecto.query_ui import QueryModeUI, display_width
+from expecto.style import terminal_columns
 
 
 class TestDisplayWidth:
@@ -178,7 +179,7 @@ class TestQueryModeUI:
         ui.show()
         self._read_output()
 
-        cols = ui._get_cols()
+        cols = terminal_columns(self.slave_fd)
         long_text = "x" * (cols * 2)
         ui.update(long_text, len(long_text))
         self._read_output()

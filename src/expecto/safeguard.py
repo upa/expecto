@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Protocol
 from expecto.fdio import write_all
 from expecto.judge import RISK_LEVELS, CommandReview, JudgeError, stricter
 from expecto.query_ui import display_width
-from expecto.style import sgr, spinner
+from expecto.style import Mark, is_hidden, one_line, sgr, show, spinner
 
 if TYPE_CHECKING:
     from expecto.config import ConfirmLevel
@@ -122,22 +122,10 @@ class ApprovalStore:
         self._stored.add(command)
 
 
-def _is_hidden(ch: str) -> bool:
-    """Whether a character shows nothing or reorders the text around it."""
-    return unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp")
-
-
 def _visible(text: str) -> str:
     """Spell out hidden characters, so that the user sees what will be
     typed."""
-    return "".join(f"\\u{ord(ch):04x}" if _is_hidden(ch) else ch for ch in text)
-
-
-def _one_line(text: str, max_chars: int) -> str:
-    """Text from an LLM or a backend, made safe to show in one line."""
-    cleaned = "".join(" " if _is_hidden(ch) else ch for ch in text)
-    cleaned = " ".join(cleaned.split())
-    return cleaned if len(cleaned) <= max_chars else cleaned[:max_chars] + "..."
+    return "".join(f"\\u{ord(ch):04x}" if is_hidden(ch) else ch for ch in text)
 
 
 def _rows(text: str, cols: int) -> int:
@@ -162,7 +150,7 @@ class _CommandPreview:
         self._lines: list[str] = []
         for command in commands:
             first, *rest = command.split("\n")
-            self._lines.append("▸ " + _visible(first))
+            self._lines.append(f"{Mark.ACTION} {_visible(first)}")
             self._lines.extend("  " + _visible(line) for line in rest)
         self._last_line = ""
 
@@ -269,8 +257,10 @@ class Safeguard:
                     commands, self._screen.get_cursor_line(),
                 )
         except JudgeError as exc:
-            cause = _one_line(str(exc), _ERROR_MAX_CHARS)
-            notes = [f"! Error: Failed to assess the risk level ({cause})"]
+            cause = one_line(str(exc), _ERROR_MAX_CHARS)
+            notes = [
+                f"{Mark.PROBLEM} Error: Failed to assess the risk level ({cause})",
+            ]
             needs_yes = True
         else:
             risk: RiskLevel = stricter(
@@ -278,8 +268,10 @@ class Safeguard:
             )
             if risk == "readonly":
                 return Decision.RUN_UNSHOWN
-            reason = _one_line(review.reason, _REASON_MAX_CHARS)
-            notes = [f"! Risk: {risk} - {reason}" if reason else f"! Risk: {risk}"]
+            reason = one_line(review.reason, _REASON_MAX_CHARS)
+            notes = [
+                f"{Mark.PROBLEM} Risk: {risk}" + (f" - {reason}" if reason else ""),
+            ]
             needs_yes = RISK_LEVELS.index(risk) >= RISK_LEVELS.index(level)
             if (
                 needs_yes and risk == "unknown"
@@ -288,8 +280,8 @@ class Safeguard:
                 storable = commands[0]
                 needs_yes = not self._approvals.allows(storable)
         if matched is not None:
-            pattern = _one_line(matched, _REASON_MAX_CHARS)
-            notes.append(f"! Matched dangerous pattern: {pattern}")
+            pattern = one_line(matched, _REASON_MAX_CHARS)
+            notes.append(f"{Mark.PROBLEM} Matched dangerous pattern: {pattern}")
 
         # A list too long to be shown at once needs an answer.
         if not preview.fits([*notes, "", self._countdown_line(self._confirm_delay_s)]):
@@ -365,8 +357,8 @@ class Safeguard:
         try:
             self._approvals.allow_permanently(command)
         except OSError as exc:
-            write_all(
-                self._stdout_fd,
-                f"\r\n{sgr()}[expecto: allowed for this session only: "
-                f"{exc}]\x1b[0m".encode(),
+            show(
+                self._stdout_fd, Mark.PROBLEM,
+                f"Error: Failed to save the approval ({exc}). "
+                "Allowed for this session only",
             )

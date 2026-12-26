@@ -31,6 +31,6 @@ The tool list never changes during a session, which keeps the prompt cache valid
 
 ## 4. Calling a tool
 
-expecto shows each call as `[expecto: mcp <server>.<tool>]`. Because the call produces no terminal output, expecto does not wait for settling.
+expecto shows each call as `▸ mcp: <server>.<tool>`. Because the call produces no terminal output, expecto does not wait for settling.
 
 expecto returns a failure to the LLM as text starting with `Error: `. It replaces non-text content with a placeholder naming its type, such as `[non-text content omitted: image]`.

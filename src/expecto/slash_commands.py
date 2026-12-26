@@ -7,8 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from expecto.config import REASONING_EFFORT_LEVELS, ReasoningEffortLevel
-from expecto.fdio import write_all
-from expecto.style import sgr
+from expecto.style import Mark, show
 
 if TYPE_CHECKING:
     from expecto.config import ExpectoConfig
@@ -57,11 +56,10 @@ class SlashCommandRunner:
         execution task, like a query."""
         try:
             try:
-                mark, message = "●", await self._run(text)
+                mark, message = Mark.NOTICE, await self._run(text)
             except SlashCommandError as exc:
-                mark, message = "!", str(exc)
-            shown = "".join(f"\r\n{mark} {line}" for line in message.splitlines())
-            write_all(self._stdout_fd, f"{sgr()}{shown}\x1b[0m".encode())
+                mark, message = Mark.PROBLEM, str(exc)
+            show(self._stdout_fd, mark, message)
         finally:
             # Have the program on the terminal show a fresh prompt.
             self._write_to_pty(b"\n")
