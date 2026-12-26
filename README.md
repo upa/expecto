@@ -11,7 +11,7 @@ https://github.com/user-attachments/assets/923a9fda-c743-4dfb-a812-ad08a0391574
 
 <div align="center">
 
-*Demo video: a user works in the terminal as usual, and the agent watches
+*Demo: a user works in the terminal as usual, and the agent watches
 and starts sending keystrokes when queried (`?` indicates query mode).*
 
 </div>
