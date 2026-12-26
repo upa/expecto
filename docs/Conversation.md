@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-expecto keeps one Chat Completions conversation for the entire session and holds its history itself. The LLM that reviews commands has a separate history (`Execution.md`).
+expecto keeps one Chat Completions conversation for the entire session and holds its history itself. Only compaction (§5) and `/clear` (§6) start it over. The LLM that reviews commands has a separate history (`Execution.md`).
 
 ```
 system     system prompt
@@ -29,12 +29,7 @@ The goal comes last in the message, where the LLM weighs it most.
 
 ## 4. Tool results
 
-The API requires a result for every tool call. expecto records one on every path so the next query can continue, including:
-
-- refusal
-- invalid arguments
-- interruption, with the output so far and a note
-- calls that never started
+The API rejects a history in which a tool call has no result. expecto therefore records one for every call, even if the arguments were invalid, the user declined it, or it never started. After an interruption, the result is the output so far and a note.
 
 ## 5. Compaction
 
@@ -44,7 +39,7 @@ The threshold is a percentage so it follows the window. The default of 75 leaves
 
 Compaction runs in the background after control returns to the user. The next query waits for it. Ctrl-C interrupts that wait, not the compaction.
 
-The compaction request keeps the history and tool definitions with tool use disabled so it still hits the cache. expecto puts the summary in the next user message together with the screen, not in the system prompt, which must stay fixed.
+The compaction request keeps the history and the tool definitions, with tool use disabled, so that it can hit the cache. It also carries an answer schema, so a backend that places the schema before the messages may miss the cache. expecto puts the summary in the next user message, together with the screen and its scrollback, not in the system prompt, which must stay fixed.
 
 If compaction fails, expecto keeps the history and retries after the next query. The error appears only in the JSONL log.
 
@@ -52,6 +47,6 @@ If compaction fails, expecto keeps the history and retries after the next query.
 
 ## 6. Clearing the conversation
 
-`/clear` discards the history of the agent and of the judge without a summary. The judge also forgets the past goals, because the agent is no longer pursuing them. The token counts, the model, the effort, and the commands allowed for the session stay.
+`/clear` discards the history of the agent and of the judge without a summary. The judge also forgets the past goals, because the agent is no longer pursuing them. The token counts, the model, the effort, and the approvals for the session stay.
 
 The terminal is not part of the conversation. The next query carries the screen with its scrollback, like the first query of a session, so the LLM still sees earlier output that is there.

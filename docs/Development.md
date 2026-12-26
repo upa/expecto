@@ -33,8 +33,8 @@ End-to-end tests run a real expecto against llama.cpp's `llama-server` with a sm
 | `response_filter` | terminal responses in the input | `Terminal.md` |
 | `query_ui` | query prompt | `Terminal.md` |
 | `slash_commands` | commands to expecto itself, such as `/model` | `Terminal.md` |
-| `screen_buffer` | screen capture, new output, state of the shell | `Terminal.md`, `Execution.md` |
-| `style` | colors of expecto's own text | `Terminal.md` |
+| `screen_buffer` | screen capture, new output, shell state | `Terminal.md`, `Execution.md` |
+| `style` | symbols and colors of expecto's own text, spinner | `Terminal.md` |
 | `markdown` | Markdown in the final answer | `Terminal.md` |
 | `executor` | execution loop | `Execution.md` |
 | `keys` | key notation of `send_keys` | `Execution.md` |

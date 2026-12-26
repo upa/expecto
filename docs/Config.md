@@ -16,7 +16,7 @@
 
 expecto keeps secrets and behavior apart, so it warns about and ignores an API key in `config.toml`. The only file it writes here is `allowed_commands.txt` (`Execution.md`).
 
-`--config-dir` moves the entire directory. expecto provides no environment variable for it and ignores `XDG_CONFIG_HOME`, so there is only one way to resolve a path.
+`--config-dir` moves the entire directory. expecto provides no environment variable for it and ignores `XDG_CONFIG_HOME`, so there is only one place to look.
 
 expecto does not search for `.env` in the current directory, so it behaves the same wherever it starts. Variables already set take precedence over `.env`. `config.toml` cannot name another `.env` because expecto loads `.env` first.
 
@@ -26,22 +26,22 @@ expecto does not search for `.env` in the current directory, so it behaves the s
 
 Precedence is built-in defaults < `config.toml` < CLI flags < slash commands (`Terminal.md`). An empty string means unset. When `base_url` or `reasoning_effort` is unset, expecto omits it from the request so the SDK or API default applies.
 
-`judge_reasoning_effort` is the exception: its default is `none`, because the user waits for the review of every command. An empty string omits it, for a model that rejects the parameter or that value.
+`judge_reasoning_effort` defaults to `none` instead of unset, because the user waits for the review of every command. An empty string omits it from the request, for a model that rejects the parameter or that value.
 
 ## 3. Environment variables
 
-| Variable | Use |
-| --- | --- |
-| `OPENAI_API_KEY` | Required |
-| `SHELL` | Default child command |
-| `EXPECTO_ACTIVE` | Marks a session to refuse nesting (`Design.md`) |
-| `$NAME` in an MCP `token` | Variable that holds the token (`MCP.md`) |
-| `OPENAI_BASE_URL` | Read by the OpenAI SDK, used when neither `--base-url` nor `base_url` is set |
-| `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID`, and others | Read by the OpenAI SDK |
+| variable | use |
+|:--|:--|
+| `OPENAI_API_KEY` | required |
+| `SHELL` | default child command |
+| `EXPECTO_ACTIVE` | marks a session to refuse nesting (`Design.md`) |
+| `$NAME` in an MCP `token` | holds the token (`MCP.md`) |
+| `OPENAI_BASE_URL` | read by the OpenAI SDK, used when neither `--base-url` nor `base_url` is set |
+| `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID`, and others | read by the OpenAI SDK |
 
 ## 4. Errors
 
-Because expecto is a terminal wrapper, running with safe defaults and a warning is better than not starting over a typo. expecto warns about and ignores an unknown key or section, or an invalid value, and ignores a file with a TOML syntax error as a whole.
+Because expecto is a terminal wrapper, running with safe defaults and a warning is better than not starting over a typo. expecto therefore warns about and ignores an unknown key or section, an invalid value, or, on a TOML syntax error, the whole file.
 
 expecto refuses to start when `OPENAI_API_KEY` is missing or a path given with `--config-dir`, `--config`, `--env`, `--agents-md`, or `--dangerous-patterns-file` does not exist.
 
@@ -51,4 +51,4 @@ expecto silently ignores any other missing configuration file or directory. This
 
 ## 5. Context window
 
-expecto reads `context_window` from configuration instead of discovering it. OpenAI-compatible APIs have no common way to report it, and probing the endpoints of each backend (llama.cpp, vLLM, ollama, LM Studio) would send requests bound to fail at every start. When it is unset, expecto assumes 128000, the most common size among current models. The session start line shows the value and whether it comes from the config or the default.
+expecto reads `context_window` from configuration instead of discovering it. OpenAI-compatible APIs have no common way to report it, and probing the endpoints of each backend (llama.cpp, vLLM, ollama, LM Studio) would send requests bound to fail at every start. Without it, expecto assumes 128000, the most common size among current models. The session start line shows the value and whether it comes from the config or the default.

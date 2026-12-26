@@ -15,11 +15,13 @@ expecto warns and drops a server with an unknown `type`, a missing required key,
 
 ## 2. Connection
 
-expecto connects before starting the child and switching the terminal to raw mode. The lists of tools and skills must be fixed before the first LLM request; connecting in the background would delay that request or change them. The cost is that each slow server delays the shell by at most `connect_timeout_ms`. If only listing the skills fails, expecto warns and still uses the tools. expecto warns and drops a server that fails to connect so a side service cannot keep the user from getting a shell. The warning soon scrolls away, so `/mcps` shows the list of tools and why a server failed.
+expecto connects before starting the child and switching the terminal to raw mode. The lists of tools and skills must be fixed before the first LLM request, because they are part of the cached prompt (`Conversation.md`). The cost is that each slow server delays the shell by at most `connect_timeout_ms`.
 
-Connections stay open for the entire session. The SDK requires the same task to open and close them.
+expecto warns about and drops a server that fails to connect, so a side service cannot keep the user from getting a shell. If only listing the skills fails, expecto warns and still uses the tools. The warnings soon scroll away, so `/mcps` lists the tools and the reason why a server failed.
 
-A stdio server does not inherit expecto's environment, which holds `OPENAI_API_KEY`; it receives the SDK's minimal environment plus its own `env`. Its stderr goes straight to the user's terminal to preserve its diagnostics. Because stderr bypasses the relay, it can disturb the screen in raw mode and the LLM does not see it.
+Connections stay open for the entire session. The task that runs the session holds them, because the MCP SDK requires the task that opened them to close them.
+
+A stdio server does not inherit expecto's environment, which holds `OPENAI_API_KEY`; it receives the SDK's minimal environment plus its own `env`. Its stderr goes straight to the user's terminal, so its diagnostics are not lost. It bypasses the relay, however, so it can disturb the screen and the LLM does not see it.
 
 ## 3. Exposing tools
 
@@ -27,10 +29,10 @@ expecto names each tool `mcp__<server>__<tool>`, so identical names on different
 
 expecto passes MCP schemas through without strict mode, unlike its own tool schemas. Most MCP schemas do not meet strict mode's requirements, and the server validates its arguments anyway.
 
-The tool list never changes during a session, which keeps the prompt cache valid (`Conversation.md`). Every tool costs prompt tokens on every request.
+Every tool costs prompt tokens on every request.
 
 ## 4. Calling a tool
 
-expecto shows each call as `▸ mcp: <server>.<tool>`. Because the call produces no terminal output, expecto does not wait for settling.
+expecto shows each call as `▸ mcp: <server>.<tool>`. The call produces no terminal output, so there is no command to wait for.
 
 expecto returns a failure to the LLM as text starting with `Error: `. It replaces non-text content with a placeholder naming its type, such as `[non-text content omitted: image]`.
