@@ -32,6 +32,7 @@ from expecto.llm_client import (
     RunCommandParams,
     SendKeysParams,
     StepResult,
+    WaitParams,
 )
 from expecto.mcp_client import MCPManager
 from expecto.safeguard import ApprovalStore, Safeguard
@@ -66,6 +67,15 @@ def _keys_result(step: int, keys: str) -> StepResult:
                 name="send_keys",
                 params=SendKeysParams(keys=keys),
             ),
+        ],
+        final_text=None,
+    )
+
+
+def _wait_result(step: int) -> StepResult:
+    return StepResult(
+        tool_calls=[
+            ParsedToolCall(call_id=f"call_{step}", name="wait", params=WaitParams()),
         ],
         final_text=None,
     )
@@ -339,6 +349,7 @@ async def make_harness(
         skills: list[Skill] | None = None,
         type_interval_ms: float = -1.0,
         tool_output_max_chars: int = 20480,
+        prompts: bool = True,
     ) -> Harness:
         screen = screen if screen is not None else ScreenBuffer()
         expecto_sock, child_sock = socket.socketpair()
@@ -355,12 +366,16 @@ async def make_harness(
 
         def write_to_pty(data: bytes) -> None:
             pty_written.append(data)
-            # A real child answers an injected command with its output;
-            # a bare newline is only the prompt nudge, or the one that
-            # ends an execution.
-            if data == b"\n" or fake_llm.pending_output is None:
+            # A real child answers an injected command with its output and
+            # a prompt; a bare newline is only the prompt nudge, or the one
+            # that ends an execution.
+            if data == b"\n":
+                if prompts:
+                    harness.child_writes(b"\r\n$ ")
                 return
-            harness.child_writes(fake_llm.pending_output)
+            if fake_llm.pending_output is None:
+                return
+            harness.child_writes(fake_llm.pending_output + b"$ ")
             fake_llm.pending_output = None
 
         router = InputRouter(
@@ -704,8 +719,8 @@ class TestExecution:
         await harness.wait_done()
 
         out = harness.output()
-        # Gray starts right after the thinking indicator is cleared...
-        assert b"\x1b8\x1b[J\x1b[90m" in out
+        # Gray starts right after the prompt...
+        assert b"\r\n$ \x1b[90m" in out
         # ...and the reset comes right after the first relayed newline.
         assert b"output from step 1\n\x1b[0m" in out
 
@@ -730,7 +745,7 @@ class TestExecution:
         harness.start("list files")
         await harness.wait_done()
 
-        assert b"partial echo\x1b[0m" in harness.output()
+        assert b"partial echo$ \x1b[0m" in harness.output()
 
     async def test_invalid_tool_call_returns_error(self, make_harness: MakeHarness) -> None:
         """A tool call with invalid params sends an error output back, no pty write."""
@@ -783,7 +798,7 @@ class TestExecution:
 
         _, output = fake_llm.tool_outputs[0]
         assert "Terminal Output" in output
-        assert "[Note] Output did not settle" in output
+        assert "[Note] The command does not appear to have finished" in output
 
     async def test_screen_text_capped_at_new_output_max_chars(
         self, make_harness: MakeHarness,
@@ -1468,7 +1483,7 @@ class TestToolOutputTruncation:
         assert "row-199" in result
         assert "row-100" not in result
         assert "chars truncated ...]" in result
-        assert "[Note] The output was truncated: 200 lines" in result
+        assert "[Note] The output was truncated: 201 lines" in result
         assert result.endswith(COMMAND_TRUNCATION_HINT)
 
     async def test_short_command_output_has_no_note(
@@ -1685,8 +1700,9 @@ class TestRunCommandReview:
 class ScriptedChild:
     """A child that answers each command with its own output."""
 
-    def __init__(self, outputs: dict[bytes, bytes]) -> None:
+    def __init__(self, outputs: dict[bytes, bytes], prompt: bytes = b"$ ") -> None:
         self._outputs = outputs
+        self._prompt = prompt
 
     def attach(self, harness: Harness) -> None:
         async def serve() -> None:
@@ -1696,7 +1712,9 @@ class ScriptedChild:
                     seen += 1
                     output = self._outputs.get(data.rstrip(b"\n"))
                     if output is not None:
-                        harness.child_writes(data.rstrip(b"\n") + b"\r\n" + output + b"$ ")
+                        harness.child_writes(
+                            data.rstrip(b"\n") + b"\r\n" + output + self._prompt,
+                        )
                 await asyncio.sleep(0.001)
 
         self._task = asyncio.create_task(serve())
@@ -1760,8 +1778,8 @@ class TestRunCommandResult:
         finally:
             stop.set()
             await writer
-        assert "[Note] Output did not settle" in fake_llm.tool_outputs[0][1]
-        assert judge.events[-1] == "command typed, its output did not settle"
+        assert "[Note] The command does not appear to have finished" in fake_llm.tool_outputs[0][1]
+        assert judge.events[-1] == "command typed, not finished yet"
 
     async def test_line_feed_inside_a_command_does_not_wait(
         self, make_harness: MakeHarness,
@@ -1781,6 +1799,73 @@ class TestRunCommandResult:
         await harness.wait_done()
         assert harness.pty_written == [b"\n", b"sleep 100\n", b"\x03", b"\n"]
         assert judge.events[-1] == "command interrupted by the user"
+
+
+class TestWait:
+    """The child reports its state as a shell does: bracketed paste off
+    before a command, on again with the prompt."""
+
+    async def test_returns_the_output_since_the_last_result(
+        self, make_harness: MakeHarness,
+    ) -> None:
+        class FinishingLLM(SilentLLM):
+            """The command finishes while the LLM decides to wait."""
+
+            async def step(
+                self, on_delta: Callable[[str], None] | None = None,
+            ) -> StepResult:
+                result = await super().step(on_delta=on_delta)
+                if self.step_count == 2:
+                    harness.child_writes(b"\r\nsecond half\r\n\x1b[?2004h$ ")
+                return result
+
+        fake_llm = FinishingLLM(
+            results=[_cmd_result(1, "make"), _wait_result(2), _final_result("ok")],
+        )
+        judge = FakeJudge()
+        harness = await make_harness(fake_llm, judge=judge, settle_ms=60)
+        child = ScriptedChild({b"make": b"\x1b[?2004lfirst half\r\n50%"}, prompt=b"")
+        child.attach(harness)
+        harness.start("build")
+        await harness.wait_done()
+        child.stop()
+
+        (_, first), (_, second) = fake_llm.tool_outputs
+        assert "first half\n50%" in first
+        assert "[Note] The command does not appear to have finished" in first
+        assert "second half" in second
+        assert "first half" not in second
+        assert "[Note]" not in second
+        assert harness.pty_written == [b"\n", b"make\n", b"\n"]
+        assert judge.events == ["goal build", "command typed, not finished yet"]
+
+    async def test_text_already_on_the_screen_does_not_end_it(
+        self, make_harness: MakeHarness,
+    ) -> None:
+        """The program stopped in the middle of a line, so waiting ends only
+        with the timeout, not once per settle time."""
+        fake_llm = SilentLLM(results=[_wait_result(1), _final_result("ok")])
+        harness = await make_harness(fake_llm, settle_ms=20, settle_timeout_ms=300)
+        harness.screen.feed(b"\x1b[?2004lCopying 50%")
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        harness.start("wait for it")
+        await harness.wait_done()
+        assert loop.time() - start >= 0.3
+        assert "[Note] The command does not appear" in fake_llm.tool_outputs[0][1]
+
+    async def test_interrupted(self, make_harness: MakeHarness) -> None:
+        """expecto typed nothing in this execution, so what runs is the
+        user's own command, and it gets no Ctrl-C."""
+        fake_llm = SilentLLM(results=[_wait_result(1)])
+        harness = await make_harness(fake_llm, settle_ms=20, settle_timeout_ms=30000)
+        harness.start("wait for it")
+        await _until(lambda: fake_llm.step_count == 1)
+        await asyncio.sleep(0.05)
+        harness.user_types(b"\x03")
+        await harness.wait_done()
+        assert harness.pty_written == [b"\n"]
+        assert "The user interrupted the task." in fake_llm.tool_outputs[0][1]
 
 
 class TestQueryContext:
@@ -1816,7 +1901,7 @@ class TestQueryContext:
 
     async def test_no_delta_when_nothing_happened(self, make_harness: MakeHarness) -> None:
         fake_llm = FakeLLMClient(results=[_final_result("one"), _final_result("two")])
-        harness = await make_harness(fake_llm)
+        harness = await make_harness(fake_llm, prompts=False)
         harness.start("first")
         await harness.wait_done()
         harness.start("second")

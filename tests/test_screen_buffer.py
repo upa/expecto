@@ -1,4 +1,5 @@
 from expecto.screen_buffer import ScreenBuffer
+from expecto.settle import ShellState
 
 
 class TestScreenBuffer:
@@ -165,3 +166,32 @@ class TestGetTextSince:
         assert "result2" not in text1
         assert "result2" in text2
         assert "result1" not in text2
+
+    def test_keyboard_mode_query_keeps_the_screen(self) -> None:
+        # vim sends this at startup.
+        buf = ScreenBuffer(rows=24, cols=80)
+        buf.feed(b"$ vim\x1b[?4m after")
+        assert buf.get_visible_text() == "$ vim after"
+
+
+class TestProgramState:
+    def test_shell_state(self) -> None:
+        buf = ScreenBuffer()
+        assert buf.shell_state is ShellState.INIT
+        buf.feed(b"\x1b[?2004h$ ")
+        assert buf.shell_state is ShellState.READY
+        buf.feed(b"ls\r\n\x1b[?2004l")
+        assert buf.shell_state is ShellState.RUNNING
+
+    def test_split_across_feeds(self) -> None:
+        buf = ScreenBuffer()
+        buf.feed(b"\x1b[?20")
+        buf.feed(b"04h")
+        assert buf.shell_state is ShellState.READY
+
+    def test_full_screen(self) -> None:
+        buf = ScreenBuffer()
+        buf.feed(b"\x1b[?1049h")
+        assert buf.full_screen
+        buf.feed(b"\x1b[?1049l")
+        assert not buf.full_screen

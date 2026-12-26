@@ -8,6 +8,11 @@ import pyte
 import pyte.modes
 from pyte.screens import Char, StaticDefaultDict
 
+from expecto.settle import ShellState
+
+_BRACKETED_PASTE = 2004
+_ALTERNATE_SCREENS = frozenset({47, 1047, 1049})
+
 
 class _CountingDeque(deque[StaticDefaultDict[int, Char]]):
     """Deque that counts total appends. The count is monotonic: it survives
@@ -21,6 +26,38 @@ class _CountingDeque(deque[StaticDefaultDict[int, Char]]):
         self.total_appended += 1
 
 
+class _Screen(pyte.HistoryScreen):
+    """HistoryScreen that also tracks the modes pyte has no notion of."""
+
+    shell_state: ShellState = ShellState.INIT
+    full_screen: bool = False
+
+    def set_mode(self, *modes: int, **kwargs: bool) -> None:
+        super().set_mode(*modes, **kwargs)
+        if kwargs.get("private"):
+            self._track_modes(modes, on=True)
+
+    def reset_mode(self, *modes: int, **kwargs: bool) -> None:
+        super().reset_mode(*modes, **kwargs)
+        if kwargs.get("private"):
+            self._track_modes(modes, on=False)
+
+    def _track_modes(self, modes: tuple[int, ...], on: bool) -> None:
+        if _BRACKETED_PASTE in modes:
+            self.shell_state = ShellState.READY if on else ShellState.RUNNING
+        if _ALTERNATE_SCREENS.intersection(modes):
+            self.full_screen = on
+
+    def reset(self) -> None:
+        super().reset()
+        self.full_screen = False
+
+    def select_graphic_rendition(self, *attrs: int, private: bool = False) -> None:
+        # "CSI ? ... m" asks for a keyboard mode and sets no attribute.
+        if not private:
+            super().select_graphic_rendition(*attrs)
+
+
 @dataclass(frozen=True)
 class ScreenMark:
     """A point-in-time marker of the screen state, for extracting new output."""
@@ -31,7 +68,7 @@ class ScreenMark:
 
 class ScreenBuffer:
     def __init__(self, rows: int = 24, cols: int = 80, scrollback_lines: int = 5000) -> None:
-        self._screen: pyte.HistoryScreen = pyte.HistoryScreen(cols, rows, history=scrollback_lines)
+        self._screen: _Screen = _Screen(cols, rows, history=scrollback_lines)
         self._history_top: _CountingDeque = _CountingDeque(maxlen=scrollback_lines)
         self._screen.history = self._screen.history._replace(top=self._history_top)
         self._stream: pyte.Stream = pyte.Stream(self._screen)
@@ -140,6 +177,19 @@ class ScreenBuffer:
     def get_cursor_line(self) -> str:
         """The text of the row the cursor is on."""
         return self._render_screen_row(self._screen.cursor.y)
+
+    @property
+    def shell_state(self) -> ShellState:
+        return self._screen.shell_state
+
+    @shell_state.setter
+    def shell_state(self, state: ShellState) -> None:
+        self._screen.shell_state = state
+
+    @property
+    def full_screen(self) -> bool:
+        """Whether a full-screen program, such as an editor, is shown."""
+        return self._screen.full_screen
 
     def get_cursor_col(self) -> int:
         return self._screen.cursor.x

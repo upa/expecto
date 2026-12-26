@@ -130,8 +130,8 @@ problem = "red"                 # ! risks, warnings and errors
 agents_md_file = ""             # your instructions to the agent (empty: ~/.expecto/AGENTS.md)
 skills_dir = ""                 # directory of your skills (empty: ~/.expecto/skills)
 type_interval_ms = 10           # delay between the keys the agent types (0: key by key without delay, -1: all at once)
-settle_ms = 500                 # a command counts as finished after this long without output
-settle_timeout_ms = 30000       # the agent stops waiting for a command that is still printing after this long
+settle_ms = 500                 # check whether a command has finished after this long without output
+settle_timeout_ms = 30000       # stop waiting for a command after this long; the agent decides whether to wait longer
 
 [context]
 compact_thresh_percent = 75     # summarize the conversation when it fills this % of context_window

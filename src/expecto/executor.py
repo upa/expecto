@@ -23,6 +23,7 @@ from expecto.llm_client import (
     RunCommandParams,
     SendKeysParams,
     StepResult,
+    WaitParams,
 )
 from expecto.markdown import MarkdownRenderer
 from expecto.mcp_client import (
@@ -31,7 +32,7 @@ from expecto.mcp_client import (
     MCPSkillMismatchError,
 )
 from expecto.safeguard import Decision, check_command
-from expecto.settle import SettleResult
+from expecto.settle import SettleResult, ShellState
 from expecto.skills import (
     SKILL_FILE,
     render_mcp_skill,
@@ -68,6 +69,11 @@ DECLINED_SKILL_OUTPUT = (
 
 INTERRUPTED_TOOL_OUTPUT = (
     "The task was interrupted by the user before this call was executed."
+)
+
+UNFINISHED_NOTE = (
+    "\n[Note] The command does not appear to have finished. If it is still "
+    "running, call wait. If it is waiting for input, answer it with send_keys."
 )
 
 # What a truncation note suggests for getting at the omitted middle.
@@ -272,6 +278,9 @@ class Executor:
         # Where the previous execution ended: the next query sends only
         # the terminal output produced after this point.
         self._last_mark: ScreenMark | None = None
+        # The terminal as the LLM last saw it: the wait tool returns the
+        # output produced after this point.
+        self._seen_mark: ScreenMark = screen_buffer.mark()
         # Whether this execution still owes the terminal a prompt nudge
         # (see _nudge_prompt).
         self._nudge_pending: bool = False
@@ -327,6 +336,7 @@ class Executor:
                         new_output=self._new_output_since_last(),
                         on_delta=stream.on_delta,
                     )
+                    self._seen_mark = self._screen.mark()
                 else:
                     coro = self._llm.step(on_delta=stream.on_delta)
                 result = await self._thinking(coro, stream=stream)
@@ -380,8 +390,7 @@ class Executor:
                 start=fresh_line(self._stdout_fd), end="\r\n" if self._typed else "",
             )
             if self._typed:
-                # A silent command looks finished, so whether one is still
-                # running is unknown.
+                # Whether a command is still running is not always known.
                 with contextlib.suppress(OSError):
                     self._write_to_pty(b"\x03")
             raise
@@ -419,8 +428,9 @@ class Executor:
         if not self._nudge_pending:
             return
         self._nudge_pending = False
+        self._screen.shell_state = ShellState.INIT
         self._write_to_pty(b"\n")
-        await self._relay.wait_settle(self._settle_ms, self._settle_timeout_ms)
+        await self._wait_finish()
 
     def _new_output_since_last(self) -> str | None:
         """Terminal output produced since the previous execution ended
@@ -468,6 +478,10 @@ class Executor:
             await self._run_command(call.call_id, call.params.command)
             return
 
+        if isinstance(call.params, WaitParams):
+            await self._run_wait(call.call_id)
+            return
+
         await self._run_send_keys(call.call_id, call.params)
 
     async def _run_command(self, call_id: str, command: str) -> None:
@@ -504,7 +518,7 @@ class Executor:
         self._typed = True
         mark = self._screen.mark()
         try:
-            settled = await self._type_command(command)
+            result = await self._type_command(command)
         except asyncio.CancelledError:
             self._judge.record_command("interrupted by the user")
             self._llm.add_tool_output(
@@ -515,32 +529,57 @@ class Executor:
             )
             raise
 
-        result = self._command_result(self._screen.get_text_since(mark))
-        if settled:
-            self._judge.record_command("typed")
-        else:
-            self._judge.record_command("typed, its output did not settle")
-            result += self._unsettled_note()
-        self._llm.add_tool_output(call_id, result)
+        self._judge.record_command(
+            "typed, not finished yet" if result is SettleResult.UNFINISHED else "typed",
+        )
+        self._add_terminal_output(
+            call_id, self._command_result(self._screen.get_text_since(mark)), result,
+        )
 
-    async def _type_command(self, command: str) -> bool:
-        """Type one command and Enter. Returns whether the output settled.
+    async def _run_wait(self, call_id: str) -> None:
+        try:
+            result = await self._wait_finish(typed=False)
+        except asyncio.CancelledError:
+            self._llm.add_tool_output(
+                call_id,
+                self._command_result(self._screen.get_text_since(self._seen_mark))
+                + "\n[Note] The user interrupted the task.",
+            )
+            raise
+        output = self._command_result(self._screen.get_text_since(self._seen_mark))
+        self._add_terminal_output(call_id, output, result)
+
+    async def _wait_finish(self, typed: bool = True) -> SettleResult:
+        return await self._relay.wait_finish(
+            self._settle_ms, self._settle_timeout_ms, typed,
+        )
+
+    def _add_terminal_output(
+        self, call_id: str, output: str, result: SettleResult,
+    ) -> None:
+        if result is SettleResult.UNFINISHED:
+            output += UNFINISHED_NOTE
+        self._llm.add_tool_output(call_id, output)
+        self._seen_mark = self._screen.mark()
+
+    async def _type_command(self, command: str) -> SettleResult:
+        """Type one command and Enter, and wait for it to finish.
 
         The echo is shown in expecto's color; the relay resets it right
         after the echoed Enter, or flush_sgr_reset() does when no newline
         arrives before settle / interrupt."""
         write_all(self._stdout_fd, sgr().encode())
         self._relay.arm_sgr_reset_at_newline()
+        # What runs now may be a program that reports nothing, such as ssh
+        # to a network device.
+        self._screen.shell_state = ShellState.INIT
         try:
             await self._type_to_pty([char.encode() for char in command] + [b"\n"])
-            # Settle is measured from the last typed key, so typing time
-            # does not count toward settle_timeout_ms.
-            result = await self._relay.wait_settle(
-                self._settle_ms, self._settle_timeout_ms,
-            )
+            # Measured from the last typed key, so typing time does not
+            # count toward settle_timeout_ms.
+            return await self._wait_finish()
         finally:
             self._relay.flush_sgr_reset()
-        return result != SettleResult.TIMEOUT
 
     async def _run_send_keys(self, call_id: str, params: SendKeysParams) -> None:
         # The LLM is driving the terminal itself now; a later newline
@@ -556,9 +595,7 @@ class Executor:
         self._typed = True
         try:
             await self._type_to_pty(units)
-            settle_result = await self._relay.wait_settle(
-                self._settle_ms, self._settle_timeout_ms,
-            )
+            result = await self._wait_finish()
         except asyncio.CancelledError:
             self._llm.add_tool_output(
                 call_id,
@@ -568,30 +605,25 @@ class Executor:
             )
             raise
 
-        result = self._screen_result()
-        if settle_result == SettleResult.TIMEOUT:
-            result += self._unsettled_note()
-        self._llm.add_tool_output(call_id, result)
-
-    def _unsettled_note(self) -> str:
-        return (
-            f"\n[Note] Output did not settle within {self._settle_timeout_ms / 1000:g}s. "
-            "The command may still be running."
-        )
+        self._add_terminal_output(call_id, self._screen_result(), result)
 
     async def _type_to_pty(self, units: list[bytes]) -> None:
         """Write a tool call's characters/keys to the pty. With a
         non-negative type_interval_ms they go one unit at a time, so the
         echo shows them being typed; each write yields to the event loop
         (even at 0 ms) so the relay pump can draw the echo in between."""
-        if self._type_interval_ms < 0:
-            self._write_to_pty(b"".join(units))
+        if not units:
             return
+        if self._type_interval_ms < 0:
+            units = [b"".join(units)]
         delay = self._type_interval_ms / 1000
-        for index, unit in enumerate(units):
-            if index > 0:
-                await asyncio.sleep(delay)
+        for unit in units[:-1]:
             self._write_to_pty(unit)
+            await asyncio.sleep(delay)
+        if self._screen.shell_state is ShellState.READY:
+            # That was the state before these keys.
+            self._screen.shell_state = ShellState.INIT
+        self._write_to_pty(units[-1])
 
     def _command_result(self, text: str) -> str:
         """The run_command tool result: the new output of the command."""

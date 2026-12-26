@@ -33,12 +33,12 @@ End-to-end tests run a real expecto against llama.cpp's `llama-server` with a sm
 | `response_filter` | terminal responses in the input | `Terminal.md` |
 | `query_ui` | query prompt | `Terminal.md` |
 | `slash_commands` | commands to expecto itself, such as `/model` | `Terminal.md` |
-| `screen_buffer` | screen capture, new output | `Terminal.md` |
+| `screen_buffer` | screen capture, new output, state of the shell | `Terminal.md`, `Execution.md` |
 | `style` | colors of expecto's own text | `Terminal.md` |
 | `markdown` | Markdown in the final answer | `Terminal.md` |
 | `executor` | execution loop | `Execution.md` |
 | `keys` | key notation of `send_keys` | `Execution.md` |
-| `settle` | settle detection | `Execution.md` |
+| `settle` | waiting for a command to finish | `Execution.md` |
 | `safeguard` | confirmation of commands and of skills from MCP servers, stored approvals | `Execution.md`, `Skills.md` |
 | `judge` | the LLM conversation that reviews commands | `Execution.md` |
 | `dangerous` | dangerous-command patterns | `Execution.md` |

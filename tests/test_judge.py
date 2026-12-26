@@ -102,7 +102,7 @@ class TestRequest:
 class TestHistory:
     async def test_review_message(self) -> None:
         judge, captured = _judge(READONLY)
-        judge.record_command("typed, its output did not settle")
+        judge.record_command("typed, not finished yet")
         judge.record_send_keys("<C-c>")
         judge.record_mcp_call("mcp__DOCS__search", {"q": "x" * 1000})
         judge.record_mcp_skill("mcp:docs:refunds")
@@ -112,7 +112,7 @@ class TestHistory:
         head, mcp, rest = content.partition("mcp__DOCS__search: ")
         assert head == (
             "## Events\n"
-            "command: typed, its output did not settle\n"
+            "command: typed, not finished yet\n"
             'send_keys: "<C-c>"\n'
         )
         assert mcp

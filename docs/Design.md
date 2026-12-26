@@ -61,7 +61,7 @@ Passwords typed without echo do not appear on the screen, so they do not reach t
 ## 6. Accepted limitations
 
 - expecto draws the query prompt over full-screen programs (`vim`, `less`, `top`). This affects only painted cells and Ctrl-L repaints them, so switching screens is not worth the machinery.
-- expecto judges settling by silence, so a slow command can look finished.
+- On a network device or an old shell, a command that is still running can look finished (`Execution.md` §4).
 - Key handling during IME composition is unverified.
 - Each step sends the entire history, so cost grows faster than the number of steps. Compaction runs only between queries, and expecto enforces no token or cost budget.
 

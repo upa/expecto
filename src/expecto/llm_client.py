@@ -59,9 +59,10 @@ approach, or stop and explain.
 - If you are not sure what environment the CLI is running on (which OS, or \
 which router/switch product, etc.), first run a command that reveals it \
 (e.g. `uname` on a Unix system, `show version` on a network device).
-- If a tool result notes that the output did not settle, the command may \
-still be running. Decide whether to interrupt it with send_keys or take \
-another action.
+- Use the wait tool to keep waiting for a command that is still running. If \
+a tool result notes that the command has not finished, decide whether to \
+wait for it, answer it with send_keys, or interrupt it. Do not run another \
+command before it finishes.
 - When the goal is achieved, stop calling tools and respond with a brief \
 summary of what was done. If the goal cannot be achieved, stop calling \
 tools and explain why. Do not produce any text output other than this \
@@ -188,6 +189,10 @@ class SendKeysParams(BaseModel):
     keys: str
 
 
+class WaitParams(BaseModel):
+    pass
+
+
 class LoadSkillParams(BaseModel):
     name: str
     file: str = ""
@@ -236,8 +241,8 @@ TOOLS: list[ChatCompletionFunctionToolParam] = [
             "description": (
                 "Execute one command in the user's terminal: it is typed, "
                 "followed by Enter. Returns the new terminal output once the "
-                "output settles. The command is reviewed before it runs, and "
-                "the user may decline it."
+                "command finishes, asks for input, or takes too long. The "
+                "command is reviewed before it runs, and the user may decline it."
             ),
             "parameters": {
                 "type": "object",
@@ -307,6 +312,27 @@ TOOLS: list[ChatCompletionFunctionToolParam] = [
             "strict": True,
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "wait",
+            "description": (
+                "Wait for the command that is running in the user's terminal, "
+                "without typing anything. Returns the terminal output since "
+                "the last result, once the command finishes, asks for input, "
+                "or takes too long; call it again to wait longer. Use it when "
+                "a tool result notes that the command has not finished, and "
+                "also without that note when the output looks incomplete."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": False,
+            },
+            "strict": True,
+        },
+    },
 ]
 
 
@@ -318,7 +344,9 @@ class MCPToolParams:
     arguments: dict[str, object]
 
 
-ToolParams = RunCommandParams | SendKeysParams | LoadSkillParams | MCPToolParams
+ToolParams = (
+    RunCommandParams | SendKeysParams | WaitParams | LoadSkillParams | MCPToolParams
+)
 
 
 @dataclass
@@ -761,6 +789,8 @@ class LLMClient:
                 params = RunCommandParams.model_validate_json(item.function.arguments)
             elif name == "send_keys":
                 params = SendKeysParams.model_validate_json(item.function.arguments)
+            elif name == "wait":
+                params = WaitParams()
             elif name == "load_skill" and self._can_load_skills:
                 params = LoadSkillParams.model_validate_json(item.function.arguments)
             elif name in self._mcp_tool_names:

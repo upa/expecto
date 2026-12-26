@@ -6,7 +6,7 @@ import sys
 from typing import IO, TYPE_CHECKING
 
 from expecto.fdio import write_all
-from expecto.settle import SettleResult, wait_settle
+from expecto.settle import SettleResult, wait_finish, wait_settle
 from expecto.style import Mark, one_line, show
 
 if TYPE_CHECKING:
@@ -108,6 +108,17 @@ class IORelay:
         """Wait until pty output settles (see expecto.settle.wait_settle)."""
         assert not self._pty_paused, "wait_settle requires pty reading to be active"
         return await wait_settle(self._output_seen, settle_ms, settle_timeout_ms)
+
+    async def wait_finish(
+        self, settle_ms: int, settle_timeout_ms: int, typed: bool,
+    ) -> SettleResult:
+        """Wait until the command on the terminal finishes or needs input
+        (see expecto.settle.wait_finish)."""
+        assert not self._pty_paused, "wait_finish requires pty reading to be active"
+        assert self._screen_buffer is not None, "wait_finish requires a screen buffer"
+        return await wait_finish(
+            self._output_seen, self._screen_buffer, settle_ms, settle_timeout_ms, typed,
+        )
 
     def arm_sgr_reset_at_newline(self) -> None:
         """The caller has switched the outer tty color before injecting a

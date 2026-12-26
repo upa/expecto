@@ -12,6 +12,7 @@ expecto uses the Chat Completions API because compatible backends support the Re
 
 - `run_command` types one command followed by Enter, then returns the new output (§6).
 - `send_keys` types raw keys for interactive prompts, full-screen programs, and interrupts, then returns the visible screen and cursor position because position matters more than new output in such programs.
+- `wait` types nothing. It waits for the command that is still running, then returns the output since the last result (§4).
 
 See `Skills.md` for `load_skill` and `MCP.md` for MCP tools.
 
@@ -29,21 +30,56 @@ This newline submits any input the user left on the line, which may fail. Cleari
 
 expecto ends every execution with one more newline to leave the user at a fresh prompt. This newline is unconditional, so a full-screen program that is still open receives it.
 
-## 4. Settle detection
+## 4. Completion detection
 
-expecto treats output as settled when none arrives for `settle_ms`. It does not use prompt markers because they do not work over ssh or on vendor CLIs.
+After typing, expecto waits until the command finishes or needs input. It never looks at what the output says, because a pattern for prompts or questions could not cover every shell and device. It uses three signs instead.
 
-Output that continues past `settle_timeout_ms` is not an error, because builds and downloads routinely take longer. expecto returns the output so far with a note, and the LLM decides whether to wait, interrupt, or do something else.
+- **Bracketed paste.** bash (5.1 and later), zsh, and fish turn this mode on while they read a command line and off before they run it, because the program they start would not understand it. The sequences pass through ssh like any other output, so this also works for a remote shell.
+- **Silence.** No output for `settle_ms`.
+- **The cursor's row.** A prompt or a question leaves text on it. After Enter, a command that is still working usually leaves it empty.
+
+The mode gives the state of the shell:
+
+| state | meaning |
+|:--|:--|
+| `INIT` | expecto typed something, and the shell has reported nothing since |
+| `RUNNING` | the shell turned the mode off: a command is running |
+| `READY` | the shell turned the mode on: it is reading input again |
+
+A network device or an old shell reports nothing, so the state stays `INIT` even after a command finishes.
+
+expecto checks these conditions in order each time the output pauses:
+
+| condition | result |
+|:--|:--|
+| the state is `READY` | finished |
+| a full-screen program is shown | settled |
+| the cursor's row has text, and the state is `RUNNING` | not finished |
+| the cursor's row has text, and the state is `INIT` | settled: finished or not, expecto cannot tell |
+| the cursor's row is empty | keep waiting |
+
+A pause is `settle_ms` long, but only 100 ms in the state `READY`, where just the rest of the prompt can follow. Editors turn bracketed paste on as well, so expecto ignores the state while a full-screen program is shown. A Python REPL also looks like a shell here, which is right: it is ready for the next line.
+
+After `settle_timeout_ms`, expecto stops waiting. This is not an error, because builds and downloads routinely take longer.
+
+When the command has not finished, expecto adds a note to its output, and the LLM decides whether to `wait`, answer with `send_keys`, or interrupt. `wait` ignores text that was already on the cursor's row until there is new output. Otherwise it would return at once, again and again, for a program that stopped in the middle of a line.
+
+Two cases remain:
+
+- On a device, a command that stops in the middle of a line, as in `Copying... 50%`, looks like a prompt. The description of `wait` tells the LLM to use it when the output looks incomplete.
+- A cursor left on an empty row, for example by a log message that a device prints after its prompt, costs a wait of `settle_timeout_ms`.
+
+The wait at the start of a query uses silence only, because expecto has typed nothing.
 
 ## 5. Result size
 
-Without a cap, one `cat` of a large file could overflow the context window in the middle of a query, before compaction can run. expecto therefore cuts results of `run_command`, `send_keys`, and MCP tools, and skills from MCP servers, to `tool_output_max_percent` of `context_window`, estimating 4 characters per token. The default of 4% is close to what Codex CLI and Claude Code allow.
+Without a cap, one `cat` of a large file could overflow the context window in the middle of a query, before compaction can run. expecto therefore cuts results of `run_command`, `send_keys`, `wait`, and MCP tools, and skills from MCP servers, to `tool_output_max_percent` of `context_window`, estimating 4 characters per token. The default of 4% is close to what Codex CLI and Claude Code allow.
 
 The cut keeps the beginning and the end, where the first errors and final state are, and adds a note for the LLM.
 
 ## 6. Safeguard for `run_command`
 
-Every `run_command` call is reviewed before anything is typed. `send_keys` bypasses the review because expecto cannot classify key sequences (`:!rm -rf /` is just keys). MCP tools bypass it because the user chooses to configure the server. Both remain visible on the screen.
+Every `run_command` call is reviewed before anything is typed. `send_keys` bypasses the review because expecto cannot classify key sequences (`:!rm -rf /` is just keys). MCP tools bypass it because the user chooses to configure the server. Both remain visible on the screen. `wait` types nothing, so there is nothing to review.
 
 ### 6.1 Principles
 
@@ -174,7 +210,7 @@ Each review appends exactly one user message: the events since the previous revi
 
 ```
 ## Events
-command: typed, its output did not settle
+command: typed, not finished yet
 send_keys: "<C-c>"
 goal: "commit it"
 
@@ -190,7 +226,7 @@ The message stays in the history even if the judge fails, times out, or is inter
 | event | content |
 |:--|:--|
 | `goal` | the user's query |
-| `command` | what became of the command of the previous review: typed (with a note if its output did not settle), declined by the user, or interrupted by the user before or after it was typed |
+| `command` | what became of the command of the previous review: typed (with a note if it had not finished), declined by the user, or interrupted by the user before or after it was typed |
 | `send_keys` | the keys |
 | an MCP tool's name | the arguments, cut to a short length |
 | `load_skill` | the name of a skill loaded from an MCP server |
@@ -300,7 +336,7 @@ The capital letter in the question is the answer that Enter gives. Commands that
 
 ### 6.9 Running the command
 
-expecto types the command and waits for the output to settle (§4). It types a line break inside the command as Enter without waiting, so all lines are typed even if one of them fails. In a shell, the worker joins commands that depend on each other with `&&`.
+expecto types the command and waits for it to finish (§4). It types a line break inside the command as Enter without waiting, so all lines are typed even if one of them fails. In a shell, the worker joins commands that depend on each other with `&&`.
 
 ### 6.10 Stored approvals
 
@@ -316,13 +352,13 @@ An approval matches the exact text. As long as the final level is still `unknown
 - The delay protects only a user who is watching.
 - Every command costs a request to the worker and one to the judge, plus their latency.
 - If a line of a multi-line command asks for input, the next line becomes the answer.
-- A silent command that is still running looks finished (§4). The worker may then type the next command into it.
+- On a device, a command that stops in the middle of a line looks finished (§4). The worker may then type the next command into it.
 - fish keeps a line with a syntax error in its editor, so the next command is appended to it. The line that runs is then not the one that was reviewed.
 - The judge's history has only user messages after the system prompt (§6.6). The chat templates of some local models require user and assistant messages to alternate, so a backend that serves such a model may reject the request, and every command then needs `y`.
 
 ## 7. Interrupts
 
-Ctrl-C cancels the execution at any point, including during a confirmation, restores the display, and shows `● interrupted`. If the execution has run `run_command` or `send_keys`, Ctrl-C also goes to the child process. A silent command looks finished, so expecto cannot tell whether one is still running, and Ctrl-C at an idle shell prompt is harmless.
+Ctrl-C cancels the execution at any point, including during a confirmation, restores the display, and shows `● interrupted`. If the execution has run `run_command` or `send_keys`, Ctrl-C also goes to the child process. expecto cannot always tell whether a command is still running (§4), and Ctrl-C at an idle shell prompt is harmless. If the execution only used `wait`, the command is the user's own, so expecto leaves it running.
 
 expecto discards all other keys pressed during an execution, except responses to a confirmation (§6.8 and `Skills.md`).
 

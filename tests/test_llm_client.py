@@ -40,6 +40,7 @@ from expecto.llm_client import (
     MCPToolParams,
     RunCommandParams,
     SendKeysParams,
+    WaitParams,
     SYSTEM_PROMPT,
     TOOLS,
     TokenUsage,
@@ -202,7 +203,7 @@ class TestToolParams:
 class TestTools:
     def test_tool_names(self) -> None:
         names = [tool["function"]["name"] for tool in TOOLS]
-        assert names == ["run_command", "send_keys"]
+        assert names == ["run_command", "send_keys", "wait"]
 
     def test_tools_are_strict(self) -> None:
         for tool in TOOLS:
@@ -239,6 +240,13 @@ class TestParseToolCall:
         assert isinstance(parsed.params, SendKeysParams)
         assert parsed.params.keys == "<C-c>"
         assert parsed.error is None
+
+    def test_wait(self) -> None:
+        """Some backends send no arguments at all for a tool without any."""
+        client = LLMClient(_make_config())
+        for arguments in ("{}", ""):
+            parsed = client._parse_tool_call(_function_call("call_5", "wait", arguments))
+            assert isinstance(parsed.params, WaitParams)
 
     def test_unknown_tool(self) -> None:
         client = LLMClient(_make_config())
@@ -699,7 +707,7 @@ class TestSkills:
     def test_no_skills_means_no_tool_and_no_section(self) -> None:
         client = LLMClient(_make_config())
         assert [t["function"]["name"] for t in client._tools] == [
-            "run_command", "send_keys",
+            "run_command", "send_keys", "wait",
         ]
         assert _msg(client._messages[0])["content"] == SYSTEM_PROMPT
 
@@ -708,7 +716,7 @@ class TestSkills:
             _make_config(), skills=[_skill("bgp", "Fix BGP"), _skill("upgrade")],
         )
         assert [t["function"]["name"] for t in client._tools] == [
-            "run_command", "send_keys", "load_skill",
+            "run_command", "send_keys", "wait", "load_skill",
         ]
         system = cast("str", _msg(client._messages[0])["content"])
         assert system.startswith(SYSTEM_PROMPT)
@@ -741,7 +749,7 @@ class TestSkills:
         client = LLMClient(_make_config(), skills=[_skill("bgp")])
         client.set_mcp([MCP_TOOL_DEF])
         assert [t["function"]["name"] for t in client._tools] == [
-            "run_command", "send_keys", "load_skill", "mcp__DOCS__search",
+            "run_command", "send_keys", "wait", "load_skill", "mcp__DOCS__search",
         ]
         system = cast("str", _msg(client._messages[0])["content"])
         assert "- bgp: does a thing" in system
@@ -766,7 +774,7 @@ class TestMCPSkills:
         client = LLMClient(_make_config())
         client.set_mcp([MCP_TOOL_DEF], skills, ["docs"])
         assert [t["function"]["name"] for t in client._tools] == [
-            "run_command", "send_keys", "load_skill", "mcp__DOCS__search",
+            "run_command", "send_keys", "wait", "load_skill", "mcp__DOCS__search",
         ]
         assert "provide skills too: docs." in self._system(client)
         parsed = client._parse_tool_call(
@@ -778,20 +786,20 @@ class TestMCPSkills:
         client = LLMClient(_make_config())
         client.set_mcp([], [], [])
         assert self._system(client) == SYSTEM_PROMPT
-        assert len(client._tools) == 2
+        assert client._tools == TOOLS
 
 
 class TestMCPTools:
     def test_tools_include_mcp_and_prompt_mentions_them(self) -> None:
         client = LLMClient(_make_config())
         assert [t["function"]["name"] for t in client._tools] == [
-            "run_command", "send_keys",
+            "run_command", "send_keys", "wait",
         ]
         assert "mcp__" not in cast("str", _msg(client._messages[0])["content"])
 
         client.set_mcp([MCP_TOOL_DEF])
         assert [t["function"]["name"] for t in client._tools] == [
-            "run_command", "send_keys", "mcp__DOCS__search",
+            "run_command", "send_keys", "wait", "mcp__DOCS__search",
         ]
         system = cast("str", _msg(client._messages[0])["content"])
         assert system.startswith(SYSTEM_PROMPT)
