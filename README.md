@@ -34,17 +34,6 @@ expecto
 
 Press `Ctrl-/` (the default hotkey) to query your AI agent.
 
-A query that starts with `/` is a command to `expecto` itself:
-
-* `/model [name]` shows or changes the model.
-* `/effort [level]` shows or changes the reasoning effort.
-* `/usage` shows the tokens used in this session.
-* `/context` shows how full the context window is.
-* `/help` lists the commands.
-
-Changes last until you exit `expecto`. To begin a query to the agent with
-a path such as `/var/log`, put a space before it.
-
 `-u` / `--base-url` overrides the endpoint, and `-m` / `--model`
 overrides the model. For example:
 
@@ -57,6 +46,17 @@ context length the server actually runs with (e.g. ollama's `num_ctx`
 or llama-server's `--ctx-size`). expecto cannot ask the backend, so it
 otherwise assumes 128000 tokens, which is often far more than a local
 server provides.
+
+A query that starts with `/` is a command to `expecto` itself:
+
+* `/model [name]` shows or changes the model.
+* `/effort [level]` shows or changes the reasoning effort.
+* `/usage` shows the tokens used in this session.
+* `/context` shows how full the context window is.
+* `/help` lists the commands.
+
+Changes last until you exit `expecto`. To begin a query to the agent with
+a path such as `/var/log`, put a space before it.
 
 See [Configuration](#configuration) for all available options.
 
