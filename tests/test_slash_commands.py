@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import Awaitable, Callable, Iterator
 
@@ -7,8 +8,9 @@ import openai
 import pytest
 
 from expecto.config import ExpectoConfig
+from expecto.io_relay import IORelay
 from expecto.judge import Judge
-from expecto.llm_client import LLMClient, TokenUsage
+from expecto.llm_client import HandoffSummary, LLMClient, TokenUsage
 from expecto.slash_commands import (
     SlashCommand,
     SlashCommandRunner,
@@ -39,7 +41,8 @@ class Terminal:
         os.close(self.fd)
         self.fd = -1
         with open(self._read_fd, "rb", closefd=False) as f:
-            shown = f.read().decode()
+            spinning, _, shown = f.read().decode().rpartition("\x1b8\x1b[J")
+        assert "⠋" in spinning
         assert shown.startswith("\r\n\x1b[90m")
         assert shown.endswith("\x1b[0m")
         return shown[7:-4].split("\r\n")
@@ -86,6 +89,7 @@ class TestRunner:
             ],
             write_to_pty=terminal.typed.append,
             stdout_fd=terminal.fd,
+            relay=IORelay(),
         )
 
         async def run(text: str) -> list[str]:
@@ -128,6 +132,28 @@ class TestRunner:
         assert await run("/bare x") == ["! /bare takes no argument"]
         assert received == []
 
+    async def test_ctrl_c(self, terminal: Terminal) -> None:
+        async def wait(_args: str) -> str:
+            await asyncio.Event().wait()
+            return "never"
+
+        runner = SlashCommandRunner(
+            [SlashCommand("wait", "", "wait", wait)],
+            write_to_pty=terminal.typed.append,
+            stdout_fd=terminal.fd,
+            relay=IORelay(),
+        )
+        task = asyncio.create_task(runner.execute("/wait"))
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert terminal.typed == [b"\n"]
+        os.close(terminal.fd)
+        shown = os.read(terminal._read_fd, 4096).decode()
+        terminal.fd = -1
+        assert shown.endswith("\r\x1b[90m● interrupted\x1b[0m")
+
     async def test_prompt_comes_back_after_a_failure(
         self, run: Shown, terminal: Terminal,
     ) -> None:
@@ -159,6 +185,7 @@ class TestBuiltinCommands:
             builtin_commands(config, llm, judge),
             write_to_pty=terminal.typed.append,
             stdout_fd=terminal.fd,
+            relay=IORelay(),
         )
 
         async def run(text: str) -> list[str]:
@@ -206,6 +233,8 @@ class TestBuiltinCommands:
             "● /effort [level]: show or change the reasoning effort",
             "● /usage: show the tokens used in this session",
             "● /context: show how full the context window is",
+            "● /compact: summarize the conversation to free space",
+            "● /clear: forget the conversation and start a new one",
             "● /help: list the commands",
         ]
 
@@ -231,3 +260,30 @@ class TestBuiltinCommands:
     async def test_context_before_the_first_answer(self, run: Shown) -> None:
         (line,) = await run("/context")
         assert line.startswith("● context: about ")
+
+    async def test_compact(
+        self, run: Shown, llm: LLMClient, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        async def fake_compact() -> None:
+            llm._pending_summary = HandoffSummary(
+                environment="", activities="", notes="",
+            )
+            llm._reset_history()
+
+        monkeypatch.setattr(llm, "_compact", fake_compact)
+        llm._messages.append({"role": "user", "content": "old"})
+        llm._last_prompt_tokens = 9000
+        (line,) = await run("/compact")
+        assert line.startswith("● compacted the conversation: 9000 -> about ")
+
+    async def test_compact_without_a_conversation(self, run: Shown) -> None:
+        assert await run("/compact") == ["● nothing to compact yet"]
+
+    async def test_clear(self, run: Shown, llm: LLMClient, judge: Judge) -> None:
+        llm._messages.append({"role": "user", "content": "old"})
+        llm.usage["old"] = TokenUsage(input=7)
+        judge.record_goal("old")
+        assert await run("/clear") == ["● cleared the conversation"]
+        assert len(llm._messages) == 1
+        assert judge._events == []
+        assert llm.usage == {"old": TokenUsage(input=7)}

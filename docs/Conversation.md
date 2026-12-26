@@ -1,4 +1,4 @@
-# Conversation history and compaction
+# Conversation history
 
 ## 1. Overview
 
@@ -17,7 +17,7 @@ user       query 2: new output since the last execution + goal
 
 ## 2. Prompt cache
 
-The prompt cache works only on an exact prefix, so every request extends the previous one. expecto only appends messages, replays responses exactly as received, and keeps the system prompt and tool definitions fixed for the session. Only two things break the prefix: compaction and changing the model, because each model has its own cache. Reasoning tokens are not carried over, a limitation of Chat Completions.
+The prompt cache works only on an exact prefix, so every request extends the previous one. expecto only appends messages, replays responses exactly as received, and keeps the system prompt and tool definitions fixed for the session. Only compaction, clearing the conversation, and changing the model break the prefix; each model has its own cache. Reasoning tokens are not carried over, a limitation of Chat Completions.
 
 ## 3. Query context
 
@@ -47,3 +47,11 @@ Compaction runs in the background after control returns to the user. The next qu
 The compaction request keeps the history and tool definitions with tool use disabled so it still hits the cache. expecto puts the summary in the next user message together with the screen, not in the system prompt, which must stay fixed.
 
 If compaction fails, expecto keeps the history and retries after the next query. The error appears only in the JSONL log.
+
+`/compact` starts compaction regardless of the size of the conversation. The user waits for it, so Ctrl-C cancels it, and a failure is shown on the terminal.
+
+## 6. Clearing the conversation
+
+`/clear` discards the history of the agent and of the judge without a summary. The judge also forgets the past goals, because the agent is no longer pursuing them. The token counts, the model, the effort, and the commands allowed for the session stay.
+
+The terminal is not part of the conversation. The next query carries the screen with its scrollback, like the first query of a session, so the LLM still sees earlier output that is there.

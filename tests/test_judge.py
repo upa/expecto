@@ -141,6 +141,16 @@ class TestHistory:
         # An event is reported once.
         assert "## Events\n(none)" in last[3]["content"]
 
+    async def test_clear_drops_the_goals_too(self) -> None:
+        judge, captured = _judge(READONLY, READONLY)
+        judge.record_goal("do not commit")
+        await judge.review(["one"], "$ ")
+        judge.clear()
+        judge.reset()
+        await judge.review(["two"], "$ ")
+        assert len(_messages(captured[1])) == 2
+        assert "do not commit" not in _messages(captured[1])[1]["content"]
+
     async def test_reset_keeps_only_the_goals(self) -> None:
         judge, captured = _judge(READONLY, READONLY)
         judge.record_goal("do not commit")

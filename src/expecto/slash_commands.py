@@ -1,16 +1,18 @@
 """Commands to expecto itself, typed into the query line as "/name [args]"."""
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from expecto.config import REASONING_EFFORT_LEVELS, ReasoningEffortLevel
-from expecto.style import Mark, show
+from expecto.style import Mark, fresh_line, show, spinner
 
 if TYPE_CHECKING:
     from expecto.config import ExpectoConfig
+    from expecto.io_relay import IORelay
     from expecto.judge import Judge
     from expecto.llm_client import LLMClient, TokenUsage
 
@@ -46,20 +48,33 @@ class SlashCommandRunner:
         commands: list[SlashCommand],
         write_to_pty: Callable[[bytes], None],
         stdout_fd: int,
+        relay: IORelay,
     ) -> None:
         self._commands: dict[str, SlashCommand] = {c.name: c for c in commands}
         self._write_to_pty = write_to_pty
         self._stdout_fd = stdout_fd
+        self._relay = relay
 
     async def execute(self, text: str) -> None:
         """Run one command and show its result. Runs as the relay's
         execution task, like a query."""
         try:
+            # The child's output would mix with the spinner.
+            self._relay.pause_pty()
             try:
-                mark, message = Mark.NOTICE, await self._run(text)
+                async with spinner(self._stdout_fd):
+                    mark, message = Mark.NOTICE, await self._run(text)
             except SlashCommandError as exc:
                 mark, message = Mark.PROBLEM, str(exc)
+            finally:
+                self._relay.resume_pty()
             show(self._stdout_fd, mark, message)
+        except asyncio.CancelledError:
+            show(
+                self._stdout_fd, Mark.NOTICE, "interrupted",
+                start=fresh_line(self._stdout_fd),
+            )
+            raise
         finally:
             # Have the program on the terminal show a fresh prompt.
             self._write_to_pty(b"\n")
@@ -115,13 +130,23 @@ def builtin_commands(
         return "\n".join(lines) or "no token usage reported yet"
 
     async def context(_args: str) -> str:
-        tokens, estimated = llm.context_tokens()
         window, _ = config.context_window()
+        percent = llm.context_tokens()[0] * 100 // window
         return (
-            f"context: {'about ' if estimated else ''}{tokens} of {window} tokens "
-            f"({tokens * 100 // window}%), compacted at "
-            f"{config.compact_thresh_percent}%"
+            f"context: {_format_size(llm)} of {window} tokens ({percent}%), "
+            f"compacted at {config.compact_thresh_percent}%"
         )
+
+    async def compact(_args: str) -> str:
+        before = _format_size(llm)
+        if not await llm.compact():
+            return "nothing to compact yet"
+        return f"compacted the conversation: {before} -> {_format_size(llm)} tokens"
+
+    async def clear(_args: str) -> str:
+        llm.clear()
+        judge.clear()
+        return "cleared the conversation"
 
     async def show_help(_args: str) -> str:
         return "\n".join(
@@ -133,9 +158,16 @@ def builtin_commands(
         SlashCommand("effort", "[level]", "show or change the reasoning effort", effort),
         SlashCommand("usage", "", "show the tokens used in this session", usage),
         SlashCommand("context", "", "show how full the context window is", context),
+        SlashCommand("compact", "", "summarize the conversation to free space", compact),
+        SlashCommand("clear", "", "forget the conversation and start a new one", clear),
         SlashCommand("help", "", "list the commands", show_help),
     ]
     return commands
+
+
+def _format_size(llm: LLMClient) -> str:
+    tokens, estimated = llm.context_tokens()
+    return f"about {tokens}" if estimated else str(tokens)
 
 
 def _format_usage(usage: TokenUsage) -> str:

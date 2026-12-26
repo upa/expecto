@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 from dataclasses import dataclass
@@ -518,12 +519,7 @@ class LLMClient:
         gets only the new output produced since the previous task."""
         self._log({"type": "query", "query": query})
 
-        if self._compact_task is not None:
-            # Never raises: _compact() swallows its own errors. Awaiting a
-            # task does not cancel it if this query is interrupted; the
-            # compaction finishes on its own and the next query picks it up.
-            await self._compact_task
-            self._compact_task = None
+        await self._wait_for_compaction()
         summary = self._pending_summary
         self._pending_summary = None
 
@@ -561,10 +557,41 @@ class LLMClient:
             self._compact_background(),
         )
 
+    async def compact(self) -> bool:
+        """Compact the conversation now. Returns False when there is none
+        yet; raises when it fails, which keeps the history."""
+        if len(self._messages) == 1:
+            return False
+        await self._wait_for_compaction()
+        if len(self._messages) > 1:
+            await self._compact()
+        return True
+
+    def clear(self) -> None:
+        """Forget the conversation. The token usage stays."""
+        if self._compact_task is not None:
+            self._compact_task.cancel()
+            self._compact_task = None
+        self._pending_summary = None
+        self._reset_history()
+        self._log({"type": "clear"})
+
     async def _compact_background(self) -> None:
-        summary = await self._compact()
-        if summary is not None:
-            self._pending_summary = summary
+        # The error is in the log, and the next query's end tries again.
+        with contextlib.suppress(Exception):
+            await self._compact()
+
+    async def _wait_for_compaction(self) -> None:
+        """Wait for a compaction in the background. Cancelling the wait
+        does not cancel the compaction."""
+        if self._compact_task is not None:
+            await asyncio.shield(self._compact_task)
+            self._compact_task = None
+
+    def _reset_history(self) -> None:
+        self._messages = [self._messages[0]]
+        self._last_prompt_tokens = 0
+        self._logged_messages = 0
 
     # --- request plumbing ---
 
@@ -686,6 +713,8 @@ class LLMClient:
             len(json.dumps(message, ensure_ascii=False))
             for message in self._messages
         )
+        if self._pending_summary is not None:
+            chars += len(self._pending_summary.model_dump_json())
         return chars // CHARS_PER_TOKEN
 
     def _parse_tool_call(
@@ -738,10 +767,10 @@ class LLMClient:
 
     # --- compaction ---
 
-    async def _compact(self) -> HandoffSummary | None:
-        """Compact the conversation into a handoff summary and reset the
-        history to the system prompt. On failure the history is kept and
-        compaction is retried at the next query."""
+    async def _compact(self) -> None:
+        """Compact the conversation into a handoff summary for the next
+        query and reset the history to the system prompt. Raises on
+        failure, which keeps the history."""
         request: list[ChatCompletionMessageParam] = [
             *self._messages,
             {"role": "user", "content": COMPACT_REQUEST},
@@ -772,12 +801,10 @@ class LLMClient:
                 raise ValueError("compaction LLM returned empty response")
         except Exception as exc:
             self._log({"type": "compact_error", "error": str(exc)})
-            return None
+            raise
 
-        self._messages = [self._messages[0]]
-        self._last_prompt_tokens = 0
-        self._logged_messages = 0
+        self._pending_summary = parsed
+        self._reset_history()
         self._log({"type": "compact_response", "response": parsed.model_dump()})
         if self._on_compact is not None:
             self._on_compact()
-        return parsed

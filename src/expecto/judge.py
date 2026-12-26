@@ -162,6 +162,11 @@ class Judge:
         self._messages = [self._messages[0]]
         self._events = list(self._goals)
 
+    def clear(self) -> None:
+        """Restart the history, without the past goals too."""
+        self._goals = []
+        self.reset()
+
     # --- review ---
 
     async def review(self, commands: list[str], terminal_line: str) -> CommandReview:

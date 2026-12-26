@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import cast
 
@@ -555,6 +557,77 @@ class TestCompaction:
         await task
         assert len(parse_captured) == 1
         assert client._pending_summary is summary
+
+    async def test_interrupted_wait_does_not_stop_the_compaction(self) -> None:
+        summary = HandoffSummary(environment="e", activities="a", notes="n")
+        client, _, _ = self._client_for_compaction(summary)
+        parse = client._client.chat.completions.parse
+        release = asyncio.Event()
+
+        async def slow_parse(**kwargs: object) -> object:
+            await release.wait()
+            return await cast("Callable[..., Awaitable[object]]", parse)(**kwargs)
+
+        setattr(client._client.chat.completions, "parse", slow_parse)  # noqa: B010
+        client.finish_query()
+        query = asyncio.create_task(client.start_query("one", screen_text="$ "))
+        await asyncio.sleep(0.01)
+        query.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await query
+        release.set()
+        await client.start_query("two", screen_text="$ ")
+        assert "## Session Summary" in str(_msg(client._messages[1])["content"])
+
+    async def test_compact_on_request(self) -> None:
+        summary = HandoffSummary(environment="e", activities="a" * 400, notes="n")
+        client, _, parse_captured = self._client_for_compaction(summary)
+        client._last_prompt_tokens = 10  # far below the threshold
+        fresh = LLMClient(_make_config()).context_tokens()[0]
+        assert await client.compact()
+        # The summary counts as part of the conversation.
+        assert client.context_tokens()[0] >= fresh + 100
+        assert not await client.compact()
+        assert len(parse_captured) == 1
+        await client.start_query("next", screen_text="$ ")
+        assert "## Session Summary" in str(_msg(client._messages[1])["content"])
+
+    async def test_compact_on_request_uses_the_one_in_the_background(self) -> None:
+        summary = HandoffSummary(environment="e", activities="a", notes="n")
+        client, _, parse_captured = self._client_for_compaction(summary)
+        client.finish_query()
+        assert await client.compact()
+        assert len(parse_captured) == 1
+
+    async def test_compact_on_request_reports_a_failure(self) -> None:
+        client, _, _ = self._client_for_compaction(
+            None, parse_error=RuntimeError("api down"),
+        )
+        with pytest.raises(RuntimeError):
+            await client.compact()
+        assert len(client._messages) == 3
+
+    async def test_clear(self) -> None:
+        summary = HandoffSummary(environment="e", activities="a", notes="n")
+        client, _, parse_captured = self._client_for_compaction(summary)
+        client.usage["gpt-4o"] = TokenUsage(input=5)
+        client.finish_query()  # a compaction that must not come back
+        client.clear()
+        assert client.context_tokens() == LLMClient(_make_config()).context_tokens()
+        await client.start_query("next", screen_text="$ prompt")
+        content = str(_msg(client._messages[1])["content"])
+        assert "## Session Summary" not in content
+        assert "$ prompt" in content
+        assert parse_captured == []
+        assert client.usage == {"gpt-4o": TokenUsage(input=5)}
+
+    async def test_clear_drops_a_waiting_summary(self) -> None:
+        summary = HandoffSummary(environment="e", activities="a", notes="n")
+        client, _, _ = self._client_for_compaction(summary)
+        await client.compact()
+        client.clear()
+        await client.start_query("next", screen_text="$ ")
+        assert "## Session Summary" not in str(_msg(client._messages[1])["content"])
 
 
 class TestLLMClient:

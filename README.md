@@ -53,6 +53,10 @@ A query that starts with `/` is a command to `expecto` itself:
 * `/effort [level]` shows or changes the reasoning effort.
 * `/usage` shows the tokens used in this session.
 * `/context` shows how full the context window is.
+* `/compact` summarizes the conversation to free space in the context
+  window.
+* `/clear` makes the agent forget the conversation and start a new one.
+  The token counts shown by `/usage` stay.
 * `/help` lists the commands.
 
 Changes last until you exit `expecto`. To begin a query to the agent with

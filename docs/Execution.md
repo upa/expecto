@@ -250,7 +250,7 @@ A cache hit needs an identical prefix. The prefix starts with the tool definitio
 - The two prefixes differ from the first token, so neither conversation hits the other's cache, and a review between two worker steps does not change the worker's prefix.
 - Backends do not cache short prompts (OpenAI requires about 1,024 tokens), so the first reviews may miss. They are short enough for this not to matter.
 - One message per review keeps the end of the previous request on a message boundary, where some backends look for cached prefixes.
-- Compaction resets both histories. The judge's history restarts with the past goals only, because a constraint such as "do not commit" must survive.
+- Compaction resets both histories. The judge's history restarts with the past goals only, because a constraint such as "do not commit" must survive. `/clear` drops the goals too (`Conversation.md`).
 
 ### 6.8 Confirmation
 

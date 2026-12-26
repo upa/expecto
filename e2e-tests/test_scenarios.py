@@ -75,6 +75,31 @@ class TestSlashCommands:
         assert len(queries) == 1
 
 
+    def test_compact_and_clear(self, expecto_session: ExpectoSession) -> None:
+        """The agent still works after both, and its conversation has
+        started over."""
+        session = expecto_session
+        session.wait_prompt()
+        start = session.cursor()
+        session.enter_query("Use the run_command tool to run: echo E2E_OLD")
+        session.expect(b"\rE2E_OLD", timeout=LLM_TIMEOUT, start=start)
+
+        start = session.cursor()
+        session.enter_query("/compact")
+        session.expect(
+            "● compacted the conversation: ".encode(),
+            timeout=LLM_TIMEOUT, start=start,
+        )
+        session.enter_query("/clear")
+        session.expect("● cleared the conversation".encode(), start=start)
+
+        start = session.cursor()
+        session.enter_query("Use the run_command tool to run: echo E2E_NEW")
+        session.expect(b"\rE2E_NEW", timeout=LLM_TIMEOUT, start=start)
+        requests = [e for e in session.read_log() if e.get("type") == "llm_request"]
+        assert "Session Summary" not in json.dumps(requests)
+
+
 class TestCancelDuringLLMStep:
     def test_ctrl_c_while_thinking_interrupts(
         self, expecto_session: ExpectoSession,
