@@ -251,16 +251,22 @@ class TestStartupErrors:
         assert "expecto: warning:" in err
         assert "unknown_key" in err
 
-    def test_key_outside_a_section_exits(
+    @pytest.mark.parametrize(("text", "message"), [
+        ('base_url = "http://localhost/v1"\n', "base_url: settings must be in a section"),
+        ("[llm]\nbase_url = http://localhost/v1\n", "invalid TOML"),
+    ])
+    def test_unusable_config_file_exits(
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
+        text: str,
+        message: str,
     ) -> None:
         self._isolate(monkeypatch, tmp_path)
         config_file = tmp_path / "config.toml"
-        config_file.write_text('base_url = "http://localhost/v1"\n')
+        config_file.write_text(text)
         with pytest.raises(SystemExit) as exc_info:
             main(["--config", str(config_file)])
         assert exc_info.value.code == 1
-        assert "base_url: settings must be in a section" in capsys.readouterr().err
+        assert message in capsys.readouterr().err

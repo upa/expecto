@@ -50,7 +50,7 @@ Load? [y/N/v] (v: view the whole skill)
 ```
 
 - `v` shows the whole `SKILL.md` and the names and sizes of the other files, then asks again. The text shown is the text that is loaded. Hidden characters are spelled out.
-- Enter declines. The LLM then learns only that the user declined, and the third decline in a row ends the execution, as for commands (`Execution.md`).
+- Enter declines. The LLM then learns only that the user declined, and the third decline in a row ends the execution, as for commands (`Safeguard.md`).
 - The approval lasts for the session, but if any file of the skill changes, expecto says so and asks again.
 - The approval covers the other files of the skill. expecto shows each one it loads.
 

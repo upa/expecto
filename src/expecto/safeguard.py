@@ -202,7 +202,7 @@ class CommandReviewer(Protocol):
 
 
 class Safeguard:
-    """Decides whether a reviewed command may be typed (docs/Execution.md §6)
+    """Decides whether a reviewed command may be typed (docs/Safeguard.md)
     and whether a skill from an MCP server may be loaded (docs/Skills.md §3).
 
     A command that is not read-only is shown on the terminal and stays

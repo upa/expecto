@@ -14,7 +14,7 @@
 └── allowed_commands.txt    # commands allowed permanently
 ```
 
-expecto keeps secrets and behavior apart, so it warns about and ignores an API key in `config.toml`. The only file it writes here is `allowed_commands.txt` (`Execution.md`).
+expecto keeps secrets and behavior apart, so it warns about and ignores an API key in `config.toml`. The only file it writes here is `allowed_commands.txt` (`Safeguard.md`).
 
 `--config-dir` moves the entire directory. expecto provides no environment variable for it and ignores `XDG_CONFIG_HOME`, so there is only one place to look.
 
@@ -41,11 +41,11 @@ Precedence is built-in defaults < `config.toml` < CLI flags < slash commands (`T
 
 ## 4. Errors
 
-Because expecto is a terminal wrapper, running with safe defaults and a warning is better than not starting over a typo. expecto therefore warns about and ignores an unknown key or section, an invalid value, or, on a TOML syntax error, the whole file.
+Because expecto is a terminal wrapper, running with safe defaults and a warning is better than not starting over a typo. expecto therefore warns about and ignores an unknown key or section, or an invalid value.
 
 expecto refuses to start when `OPENAI_API_KEY` is missing or a path given with `--config-dir`, `--config`, `--env`, `--agents-md`, or `--dangerous-patterns-file` does not exist.
 
-expecto also refuses to start when `config.toml` has a key outside a section. If it ignored a misplaced `base_url`, it would send the API key of another service to OpenAI.
+expecto also refuses to start when `config.toml` is not valid TOML or has a key outside a section. If it ignored the file or the key, and with it a `base_url`, it would send the API key of another service to OpenAI.
 
 expecto silently ignores any other missing configuration file or directory. This includes a path set in `config.toml`, so a mistyped `dangerous_patterns_file` there leaves only the built-in patterns in effect.
 

@@ -398,7 +398,7 @@ class ExpectoConfig:
         config_dir (--config-dir) is the directory the default file paths
         are resolved against. An explicitly given config_file that does not
         exist raises FileNotFoundError; the default path is optional.
-        Raises ConfigError for a key outside a section."""
+        Raises ConfigError for invalid TOML and for a key outside a section."""
         config = cls(
             shell=os.environ.get("SHELL", "/bin/bash"),
             openai_api_key=os.environ.get("OPENAI_API_KEY", ""),
@@ -418,9 +418,8 @@ class ExpectoConfig:
             if config_file is not None:
                 raise
             return config, warnings
-        except tomllib.TOMLDecodeError as exc:
-            warnings.append(f"{path}: invalid TOML, file ignored: {exc}")
-            return config, warnings
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+            raise ConfigError(f"{path}: invalid TOML: {exc}") from exc
 
         _apply_toml(config, data, path, warnings)
         return config, warnings

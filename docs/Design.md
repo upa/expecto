@@ -41,7 +41,7 @@ expecto refuses nested sessions because the outer expecto would capture the hotk
 
 ## 5. Safety
 
-The real safeguard is that the user sees every command and its output and can press Ctrl-C at any time. Sandboxing cannot reach a remote target, so the only other means is a review before execution, which lowers risk without guaranteeing anything (`Execution.md`).
+The real safeguard is that the user sees every command and its output and can press Ctrl-C at any time. Sandboxing cannot reach a remote target, so the only other means is a review before execution, which lowers risk without guaranteeing anything (`Safeguard.md`).
 
 Passwords typed without echo do not appear on the screen, so they do not reach the LLM, but the `--raw-io-log-file` log records all input.
 

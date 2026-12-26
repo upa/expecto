@@ -129,7 +129,7 @@ class Judge:
 
     It is separate from the conversation that operates the terminal and
     never sees that LLM's words or the terminal output beyond one line
-    (docs/Execution.md §6)."""
+    (docs/Safeguard.md)."""
 
     def __init__(self, config: ExpectoConfig, client: openai.AsyncOpenAI) -> None:
         self._client = client

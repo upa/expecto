@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-expecto keeps one Chat Completions conversation for the entire session and holds its history itself. Only compaction (§5) and `/clear` (§6) start it over. The LLM that reviews commands has a separate history (`Execution.md`).
+expecto keeps one Chat Completions conversation for the entire session and holds its history itself. Only compaction (§5) and `/clear` (§6) start it over. The LLM that reviews commands has a separate history (`Safeguard.md`).
 
 ```
 system     system prompt

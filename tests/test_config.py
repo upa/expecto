@@ -357,13 +357,17 @@ settle_ms = true
         assert config.openai_api_key == ""
         assert any("api_key" in w and "OPENAI_API_KEY" in w for w in warnings)
 
-    def test_invalid_toml_warns_and_uses_defaults(
-        self, isolated_home: Path, tmp_path: Path,
+    @pytest.mark.parametrize("content", [
+        b'[llm]\nbase_url = "http://localhost/v1"\n[terminal]\nshell = not quoted\n',
+        b'[llm]\nbase_url = "http://localhost/\xff"\n',
+    ])
+    def test_invalid_toml_is_an_error(
+        self, isolated_home: Path, tmp_path: Path, content: bytes,
     ) -> None:
-        config, warnings = _load_toml(tmp_path, "[terminal]\nshell = not quoted\n")
-        assert config.model == DEFAULT_MODEL
-        assert config.shell == "/bin/testsh"
-        assert any("invalid TOML" in w for w in warnings)
+        path = tmp_path / "broken.toml"
+        path.write_bytes(content)
+        with pytest.raises(ConfigError, match="broken.toml: invalid TOML"):
+            ExpectoConfig.load(str(path))
 
     @pytest.mark.parametrize("text", [
         'base_url = "http://localhost/v1"\n',
