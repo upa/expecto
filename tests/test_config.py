@@ -18,6 +18,7 @@ from expecto.config import (
     default_skills_dir,
     parse_hotkey,
 )
+from expecto.style import Colors
 
 
 @pytest.fixture
@@ -407,46 +408,24 @@ settle_ms = true
         assert config.hotkey == DEFAULT_HOTKEY
         assert any("Ctrl-C" in w for w in warnings)
 
-    def test_color(self, isolated_home: Path, tmp_path: Path) -> None:
-        config, warnings = _load_toml(tmp_path, '[terminal]\ncolor = "#808080"\n')
-        assert config.color == "38;2;128;128;128"
+    def test_colors(self, isolated_home: Path, tmp_path: Path) -> None:
+        config, warnings = _load_toml(
+            tmp_path,
+            '[color]\ntext = "#808080"\nquery = "white"\nslash_command = "blue"\n'
+            'action = "bright-red"\nnotice = "magenta"\nproblem = "black"\n',
+        )
+        assert config.colors == Colors("38;2;128;128;128", "37", "34", "91", "35", "30")
         assert warnings == []
 
-    def test_invalid_color_warns(self, isolated_home: Path, tmp_path: Path) -> None:
-        config, warnings = _load_toml(tmp_path, '[terminal]\ncolor = "1;36"\n')
-        assert config.color == "90"
-        assert any("color" in w for w in warnings)
-
-
-    def test_slash_command_color(self, isolated_home: Path, tmp_path: Path) -> None:
-        for value, expected, warned in (
-            ("#ffcc00", "38;2;255;204;0", False), ("", "36", False), ("red", "36", True),
-        ):
-            config, warnings = _load_toml(
-                tmp_path, f'[terminal]\nslash_command_color = "{value}"\n',
-            )
-            assert config.slash_command_color == expected
-            assert any("slash_command_color" in w for w in warnings) == warned
-
-    def test_query_color(self, isolated_home: Path, tmp_path: Path) -> None:
-        config, warnings = _load_toml(tmp_path, '[terminal]\nquery_color = "#ffcc00"\n')
-        assert config.query_color == "38;2;255;204;0"
-        assert config.color == "90"
-        assert warnings == []
-
-    def test_query_color_defaults_to_unset(
-        self, isolated_home: Path, tmp_path: Path
+    def test_unusable_color_keeps_the_default(
+        self, isolated_home: Path, tmp_path: Path,
     ) -> None:
-        config, warnings = _load_toml(tmp_path, '[terminal]\nquery_color = ""\n')
-        assert config.query_color is None
-        assert warnings == []
-
-    def test_invalid_query_color_warns(
-        self, isolated_home: Path, tmp_path: Path
-    ) -> None:
-        config, warnings = _load_toml(tmp_path, '[terminal]\nquery_color = "yellow"\n')
-        assert config.query_color is None
-        assert any("query_color" in w for w in warnings)
+        config, warnings = _load_toml(
+            tmp_path, '[color]\ntext = "1;36"\nquery = ""\nnotice = "blue"\n',
+        )
+        assert config.colors == Colors(notice="34")
+        assert len(warnings) == 1
+        assert "text" in warnings[0]
 
 
 class TestContextWindow:

@@ -4,10 +4,10 @@ import os
 import re
 import tomllib
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 from typing import Literal, cast
 
-from expecto.style import DEFAULT_COLOR, DEFAULT_SLASH_COMMAND_COLOR, parse_color
+from expecto.style import Colors, parse_color
 
 ReasoningEffortLevel = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
@@ -226,7 +226,7 @@ class _Table:
         return value
 
     def take_color(self, key: str) -> str | None:
-        """Consume a "#rrggbb" key, as SGR parameters."""
+        """Consume a color key, as SGR parameters."""
         value = self.take_str(key)
         if value is None:
             return None
@@ -357,9 +357,7 @@ class ExpectoConfig:
     settle_ms: int = 500
     settle_timeout_ms: int = 30000
     hotkey: int = DEFAULT_HOTKEY
-    color: str = DEFAULT_COLOR
-    query_color: str | None = None  # None: same as color
-    slash_command_color: str = DEFAULT_SLASH_COMMAND_COLOR
+    colors: Colors = field(default_factory=Colors)
     raw_io_log_file: str | None = None
     log_file: str | None = None
     scrollback_lines: int = 5000
@@ -461,14 +459,16 @@ def _apply_terminal(config: ExpectoConfig, table: _Table) -> None:
             config.hotkey = parse_hotkey(hotkey)
         except ValueError as exc:
             table.warn("hotkey", f"{exc}; using the default")
-    if (color := table.take_color("color")) is not None:
-        config.color = color
-    if (color := table.take_color("query_color")) is not None:
-        config.query_color = color
-    if (color := table.take_color("slash_command_color")) is not None:
-        config.slash_command_color = color
     if (v := table.take_int("scrollback_lines")) is not None:
         config.scrollback_lines = v
+
+
+def _apply_color(config: ExpectoConfig, table: _Table) -> None:
+    given: dict[str, str] = {}
+    for key in fields(Colors):
+        if (color := table.take_color(key.name)) is not None:
+            given[key.name] = color
+    config.colors = replace(config.colors, **given)
 
 
 def _apply_agent(config: ExpectoConfig, table: _Table) -> None:
@@ -522,6 +522,7 @@ def _apply_log(config: ExpectoConfig, table: _Table) -> None:
 _SECTIONS: dict[str, Callable[[ExpectoConfig, _Table], None]] = {
     "llm": _apply_llm,
     "terminal": _apply_terminal,
+    "color": _apply_color,
     "agent": _apply_agent,
     "context": _apply_context,
     "command_approval": _apply_command_approval,

@@ -31,7 +31,7 @@ HOTKEY = b"\x1f"  # Ctrl-/ (expecto's default)
 PROMPT = "e2e> "
 
 # Exactly what QueryModeUI draws when query mode opens.
-QUERY_PROMPT = b"\x1b[90m? \x1b[0m"
+QUERY_PROMPT = b"\x1b[34m? \x1b[0m"
 
 
 @pytest.fixture(scope="session")

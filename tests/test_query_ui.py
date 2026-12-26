@@ -8,7 +8,7 @@ import termios
 import pyte
 
 from expecto.query_ui import QueryModeUI, display_width
-from expecto.style import terminal_columns
+from expecto.style import Colors, set_colors, terminal_columns
 
 
 class TestDisplayWidth:
@@ -49,37 +49,17 @@ class TestQueryModeUI:
         output = self._read_output()
         assert "? " in output
 
-    def test_prompt_uses_configured_color(self) -> None:
-        from expecto.style import DEFAULT_COLOR, set_color
-
-        set_color("36")
-        try:
-            ui = QueryModeUI(self.slave_fd)
-            ui.show()
-            ui.update("ls", 2)
-            output = self._read_output()
-        finally:
-            set_color(DEFAULT_COLOR)
-        assert "\x1b[36m? \x1b[0m" in output
-        assert "\x1b[36mls\x1b[0m" in output
-        assert "\x1b[90m" not in output
-
     def test_prompt_uses_query_color(self) -> None:
-        from expecto.style import DEFAULT_COLOR, set_color, set_query_color
-
-        set_color("36")
-        set_query_color("33")
+        set_colors(Colors(query="33"))
         try:
             ui = QueryModeUI(self.slave_fd)
             ui.show()
             ui.update("ls", 2)
             output = self._read_output()
         finally:
-            set_color(DEFAULT_COLOR)
-            set_query_color(None)
+            set_colors(Colors())
         assert "\x1b[33m? \x1b[0m" in output
         assert "\x1b[33mls\x1b[0m" in output
-        assert "\x1b[36m" not in output
 
     def test_update_appends_incrementally(self) -> None:
         ui = QueryModeUI(self.slave_fd)

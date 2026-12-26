@@ -107,10 +107,15 @@ context_window = 128000         # context length of the model, in tokens
 [terminal]
 shell = ""                      # program to start in the terminal (empty: $SHELL)
 hotkey = "ctrl-/"               # key that opens the query prompt, "ctrl-<char>"
-color = ""                      # text color of expecto and the agent, "#rrggbb" (empty: gray)
-query_color = ""                # text color of your query, "#rrggbb" (empty: same as color)
-slash_command_color = ""        # text color of a command such as /model, "#rrggbb" (empty: cyan)
 scrollback_lines = 5000         # lines of terminal output kept for the agent
+
+[color]                         # see below for the values
+text = "bright-black"           # the agent's answers, the commands it types, and other text from expecto
+query = "blue"                  # your query
+slash_command = "cyan"          # a command such as /model
+action = "yellow"               # ▸ what the agent is about to do
+notice = "green"                # ● notices and results
+problem = "red"                 # ! risks, warnings and errors
 
 [agent]
 agents_md_file = ""             # your instructions to the agent (empty: ~/.expecto/AGENTS.md)
@@ -139,6 +144,11 @@ raw_io_log_file = ""            # save everything you type, including passwords,
 [mcp]
 connect_timeout_ms = 10000      # skip an MCP server that does not connect within this time
 ```
+
+A color is `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`,
+`white`, or one of these prefixed with `bright-`, such as `bright-red`. The theme
+of your terminal decides how these look. For an exact color, use
+`#rrggbb`.
 
 
 ## Command Approval

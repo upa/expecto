@@ -111,6 +111,10 @@ class Session:
             lines.pop()
         return lines
 
+    def color(self, row: int) -> str:
+        """The color of the last character of the row."""
+        return self._user.buffer[row][len(self.screen()[row]) - 1].fg
+
     def cursor(self) -> tuple[int, int]:
         self.screen()
         return self._user.cursor.y, self._user.cursor.x
@@ -222,6 +226,18 @@ class TestLevels:
         assert not task.done()
         session.key(b"y")
         assert await task is Decision.RUN
+
+
+async def test_color_of_each_line(session: Session) -> None:
+    session.judge.risk = "destructive"
+    task = _start(session.safeguard(), "cat <<EOF\nEOF")
+    await session.shows("[y/N")
+    lines = session.screen()
+    colors = [session.color(row) for row, line in enumerate(lines) if line]
+    assert lines[1:4] == ["▸ cat <<EOF", "  EOF", "! Risk: destructive - because"]
+    assert colors == ["default", "brown", "brown", "red", "brightblack"]
+    session.key(b"n")
+    await task
 
 
 class TestDelay:

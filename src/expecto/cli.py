@@ -32,10 +32,8 @@ from expecto.slash_commands import (
 )
 from expecto.style import (
     Mark,
-    set_color,
-    set_query_color,
-    set_slash_command_color,
-    sgr,
+    mark_sgr,
+    set_colors,
 )
 from expecto.tty_controller import TTYController
 
@@ -147,7 +145,7 @@ def status(message: str, mark: Mark = Mark.NOTICE) -> None:
     output of the outer shell. Redirected output gets the plain form, so no
     escape sequences land in a log file."""
     if sys.stderr.isatty():
-        print(f"{sgr()}{mark} expecto: {message}\x1b[0m", file=sys.stderr)
+        print(f"{mark_sgr(mark)}{mark} expecto: {message}\x1b[0m", file=sys.stderr)
     else:
         print(f"expecto: {message}", file=sys.stderr)
 
@@ -189,9 +187,7 @@ def main(argv: list[str] | None = None) -> None:
     except ConfigError as exc:
         fail(str(exc))
         sys.exit(1)
-    set_color(config.color)
-    set_query_color(config.query_color)
-    set_slash_command_color(config.slash_command_color)
+    set_colors(config.colors)
     for warning in config_warnings:
         warn(warning)
 

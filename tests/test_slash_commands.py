@@ -45,7 +45,7 @@ class Terminal:
         with open(self._read_fd, "rb", closefd=False) as f:
             spinning, _, shown = f.read().decode().rpartition("\x1b8\x1b[J")
         assert "⠋" in spinning
-        assert shown.startswith("\r\n\x1b[90m")
+        assert shown.startswith(("\r\n\x1b[31m", "\r\n\x1b[32m"))
         assert shown.endswith("\x1b[0m")
         return shown[7:-4].split("\r\n")
 
@@ -154,7 +154,7 @@ class TestRunner:
         os.close(terminal.fd)
         shown = os.read(terminal._read_fd, 4096).decode()
         terminal.fd = -1
-        assert shown.endswith("\r\x1b[90m● interrupted\x1b[0m")
+        assert shown.endswith("\r\x1b[32m● interrupted\x1b[0m")
 
     async def test_prompt_comes_back_after_a_failure(
         self, run: Shown, terminal: Terminal,

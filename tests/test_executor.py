@@ -1022,7 +1022,7 @@ class TestStreamingFinalDisplay:
         out = harness.output()
         assert b"[partial answer" in out
         assert b"partial answer\x1b[0m" in out
-        assert "\r\x1b[90m● interrupted\x1b[0m".encode() in out
+        assert "\r\x1b[32m● interrupted\x1b[0m".encode() in out
 
     async def test_narration_before_tool_call_is_closed(self, make_harness: MakeHarness) -> None:
         """Text streamed in a response that also carries a tool call is
