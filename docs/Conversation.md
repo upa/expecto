@@ -38,7 +38,7 @@ The API requires a result for every tool call. expecto records one on every path
 
 ## 5. Compaction
 
-Every request sends and bills the entire history, so it cannot grow without bound. When a query ends by completion or interruption and the last prompt reaches `compact_thresh_percent` of `context_window`, expecto has the LLM summarize the session (environment, activities, notes) and resets the history to the system prompt.
+Every request sends and bills the entire history, so it cannot grow without bound. When a query ends for any reason and the last prompt reaches `compact_thresh_percent` of `context_window`, expecto has the LLM summarize the session (environment, activities, notes) and resets the history to the system prompt.
 
 The threshold is a percentage so it follows the window. The default of 75 leaves room for one query's tool results and the compaction request. If the backend reports no token usage, expecto estimates the size at 4 characters per token.
 
