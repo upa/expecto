@@ -102,7 +102,7 @@ class TestRequest:
 class TestHistory:
     async def test_review_message(self) -> None:
         judge, captured = _judge(READONLY)
-        judge.record_commands("stopped after 2 of 4, error message detected")
+        judge.record_commands("stopped after 2 of 4, input prompt detected")
         judge.record_send_keys("<C-c>")
         judge.record_mcp_call("mcp__DOCS__search", {"q": "x" * 1000})
         judge.record_mcp_skill("mcp:docs:refunds")
@@ -112,7 +112,7 @@ class TestHistory:
         head, mcp, rest = content.partition("mcp__DOCS__search: ")
         assert head == (
             "## Events\n"
-            "commands: stopped after 2 of 4, error message detected\n"
+            "commands: stopped after 2 of 4, input prompt detected\n"
             'send_keys: "<C-c>"\n'
         )
         assert mcp

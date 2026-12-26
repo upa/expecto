@@ -237,8 +237,9 @@ TOOLS: list[ChatCompletionFunctionToolParam] = [
                 "Execute commands in the user's terminal, one by one in order. "
                 "Each is typed followed by Enter, and the next one is typed "
                 "after the output settles. Returns the new terminal output and "
-                "how far the commands ran. The remaining commands are not typed "
-                "if a command appears to fail or to wait for input. The commands "
+                "how far the commands ran. A command is typed even if the one "
+                "before it failed, but the remaining commands are not typed if "
+                "a command appears to be waiting for input. The commands "
                 "are reviewed as a whole before any of them runs, and the user "
                 "may decline them."
             ),

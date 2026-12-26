@@ -1723,14 +1723,23 @@ class TestSeveralCommands:
         assert output.endswith("[Commands] all typed")
         assert judge.events[-1] == "commands all typed"
 
-    async def test_error_drops_the_rest(self, make_harness: MakeHarness) -> None:
+    async def test_error_message_does_not_stop_the_rest(
+        self, make_harness: MakeHarness,
+    ) -> None:
+        harness, _, output = await self._run(
+            make_harness, ["one", "two"], {b"one": b"error: Connection reset\r\n"},
+        )
+        assert b"two\n" in harness.pty_written
+        assert output.endswith("[Commands] all typed")
+
+    async def test_input_prompt_drops_the_rest(self, make_harness: MakeHarness) -> None:
         harness, judge, output = await self._run(
             make_harness,
             ["one", "two", "three"],
-            {b"one": b"1\r\n", b"two": b"error: no such thing\r\n"},
+            {b"one": b"1\r\n", b"two": b"Proceed? [confirm]"},
         )
         assert b"three\n" not in harness.pty_written
-        status = "stopped after 2 of 3, error message detected"
+        status = "stopped after 2 of 3, input prompt detected"
         assert output.endswith(f"[Commands] {status}")
         assert judge.events[-1] == f"commands {status}"
 

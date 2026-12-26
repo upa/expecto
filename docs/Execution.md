@@ -130,7 +130,7 @@ The built-in patterns cover only unmistakably catastrophic commands, because no 
 
 ### 6.5 What the worker receives
 
-The worker keeps the conversation described in `Conversation.md`. The result of a `run_command` call is the terminal output and an execution record, such as `[Commands] stopped after 2 of 4, error message detected`.
+The worker keeps the conversation described in `Conversation.md`. The result of a `run_command` call is the terminal output and an execution record, such as `[Commands] stopped after 2 of 4, input prompt detected`.
 
 ```
  Chat Completions request (worker)
@@ -173,7 +173,7 @@ Each review appends exactly one user message: the events since the previous revi
 
 ```
 ## Events
-commands: stopped after 2 of 4, error message detected
+commands: stopped after 2 of 4, input prompt detected
 send_keys: "<C-c>"
 goal: "commit it"
 
@@ -189,7 +189,7 @@ The message stays in the history even if the judge fails, times out, or is inter
 | event | content |
 |:--|:--|
 | `goal` | the user's query |
-| `commands` | how far the commands of the previous review ran: all typed or stopped after N of M (both with a fixed reason when the output shows a sign of a problem, §6.9), declined by the user, or interrupted by the user after N of M (0 if none ran) |
+| `commands` | how far the commands of the previous review ran: all typed or stopped after N of M (both with a fixed reason when expecto detected a condition in §6.9), declined by the user, or interrupted by the user after N of M (0 if none ran) |
 | `send_keys` | the keys |
 | an MCP tool's name | the arguments, cut to a short length |
 | `load_skill` | the name of a skill loaded from an MCP server |
@@ -304,11 +304,11 @@ expecto types the commands one at a time and waits for the output to settle in b
 
 It drops the remaining commands, along with their approval, when:
 
-- the output of a command matches a built-in list of common error messages and input prompts
+- the line the cursor is on matches a built-in list of input prompts, because the next command would become the answer
 - the output does not settle within `settle_timeout_ms`
 - the user presses Ctrl-C
 
-The list need not be complete. A miss only means that the next command is typed, and a false match only returns control to the worker early.
+A failed command does not stop the ones after it. expecto sees no exit status, and an error message in the output may come from a log or a file that the command shows. In a shell, the worker joins commands that depend on each other with `&&`.
 
 ### 6.10 Stored approvals
 

@@ -29,7 +29,7 @@ from expecto.mcp_client import (
     MCPSkillError,
     MCPSkillMismatchError,
 )
-from expecto.safeguard import Decision, check_commands, stop_reason
+from expecto.safeguard import Decision, check_commands, waits_for_input
 from expecto.settle import SettleResult
 from expecto.skills import (
     SKILL_FILE,
@@ -502,13 +502,11 @@ class Executor:
             for count, command in enumerate(commands, start=1):
                 mark = self._screen.mark()
                 settled = await self._type_command(command)
-                output = self._screen.get_text_since(mark)
-                outputs.append(output)
-                reason = (
-                    stop_reason(output, self._screen.get_cursor_line())
-                    if settled
-                    else "output did not settle"
-                )
+                outputs.append(self._screen.get_text_since(mark))
+                if not settled:
+                    reason = "output did not settle"
+                elif waits_for_input(self._screen.get_cursor_line()):
+                    reason = "input prompt detected"
                 if reason is not None:
                     break
         except asyncio.CancelledError:
