@@ -1,6 +1,6 @@
 
 
-# expecto 👻 — A Terminal Agent That Accompanies You
+# expecto 👻 — A Terminal Agent that Accompanies You
 
 An AI agent summoned by `expecto` accompanies you in your terminal,
 and when you give it a goal, it sends keystrokes on your behalf until
