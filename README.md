@@ -1,11 +1,14 @@
 
 
-# expecto 👻 — Summon an AI agent into your terminal
+# expecto 👻 — A Terminal Agent That Accompanies You
 
 An AI agent summoned by `expecto` accompanies you in your terminal,
 and when you give it a goal, it sends keystrokes on your behalf until
 the goal is achieved.
 
+In contrast to *coding agents*, to which users entrust their
+computers, an *accompanying terminal agent* shares the terminal with
+users and collaborates with them on it.
 
 https://github.com/user-attachments/assets/923a9fda-c743-4dfb-a812-ad08a0391574
 
@@ -67,10 +70,10 @@ hand in between.
 
 ## Command Approval
 
-An LLM may try to run potentially dangerous commands. As in the auto mode
-of Claude Code, `expecto` has another LLM judge the risk of the commands
-that the agent is about to run, and asks for your approval depending on
-the result.
+An LLM may try to run potentially dangerous commands. As in the auto
+mode of Claude Code, another LLM judges the risk of the commands that
+the agent is about to run, and `expecto` asks for your approval
+depending on the result.
 
 ```
 ▸ sudo systemctl restart sshd
@@ -79,10 +82,10 @@ the result.
 Approve? [Y/n/space] (space: pause). Runs in 10s
 ```
 
-*readonly* commands run automatically. *mutating* commands, which
-change something, run after 10 seconds unless you stop them.
-*unknown* and *destructive* commands, whose effects cannot be
-determined or are hard to undo, do not run until you approve them.
+`readonly` commands run without approval. `mutating` commands, which
+change something, run after 10 seconds unless you stop them. `unknown`
+and `destructive` commands, whose effects cannot be determined or are
+hard to undo, do not run until you approve them.
 
 You can stop the agent by pressing `Ctrl-C` at any time.
 
