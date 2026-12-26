@@ -6,10 +6,16 @@ An AI agent summoned by `expecto` accompanies you in your terminal,
 and when you give it a goal, it sends keystrokes on your behalf until
 the goal is achieved.
 
+
+https://github.com/user-attachments/assets/923a9fda-c743-4dfb-a812-ad08a0391574
+
+<div align="center">
+
 *Demo video: a user works in the terminal as usual, and the agent watches
 and starts sending keystrokes when queried (`?` indicates query mode).*
 
-https://github.com/user-attachments/assets/923a9fda-c743-4dfb-a812-ad08a0391574
+</div>
+
 
 ## How to use
 
