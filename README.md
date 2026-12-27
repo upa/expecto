@@ -44,8 +44,8 @@ expecto
 
 Press `Ctrl-/` (the default hotkey) to query your AI agent.
 
-`-u` / `--base-url` overrides the endpoint, and `-m` / `--model`
-overrides the model. For example:
+`-u` overrides the endpoint url, and `-m` overrides the model. For
+example:
 
 ```console
 OPENAI_API_KEY=ollama expecto -u http://localhost:11434/v1 -m gpt-oss:20b
@@ -58,9 +58,9 @@ See [Configuration](#configuration) for all available options.
 
 `expecto` is implemented as a transparent `pty` wrapper, so it
 captures all terminal I/O below it. This is what makes it
-shell-agnostic. Also, `expecto` can control remote machines over
-SSH: not only Linux machines but also anything with a CLI, such as
-network devices.
+shell-agnostic. Also, `expecto` can control remote machines over e.g.,
+SSH, telnet, and serial cables: not only Linux machines but also
+anything with a CLI, such as network devices.
 
 `expecto` keeps a single LLM conversation for the whole pty session:
 the conversation lasts from when you launch `expecto` until you exit.
@@ -111,11 +111,11 @@ A query that starts with `/` is a command to `expecto` itself:
 
 ## Configuration
 
-`expecto` reads `~/.expecto/config.toml` (or a file given by
-`--config`). All keys are optional; command-line flags override the
-file. `OPENAI_API_KEY` is intentionally *not* read from this file —
-set it in the environment or in `~/.expecto/.env` (or the file
-given by `--env`).
+`expecto` reads `~/.expecto/config.toml`. All keys are optional;
+command-line flags override the file.
+
+`OPENAI_API_KEY` is intentionally *not* read from this file — set it
+in the environment or in `~/.expecto/.env`.
 
 ```toml
 [llm]
@@ -129,7 +129,7 @@ shell = ""                      # program to start in the terminal (empty: $SHEL
 hotkey = "ctrl-/"               # key that opens the query prompt, "ctrl-<char>"
 scrollback_lines = 5000         # lines of terminal output kept for the agent
 
-[color]                         # see below for the values
+[color]                         # ANSI terminal colors and #rrggbb
 text = "bright-black"           # the agent's answers, the commands it types, and other text from expecto
 query = "blue"                  # your query
 slash_command = "cyan"          # a command such as /model
@@ -166,10 +166,6 @@ raw_io_log_file = ""            # save everything you type, including passwords,
 connect_timeout_ms = 10000      # skip an MCP server that does not connect within this time
 ```
 
-A color is `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`,
-`white`, or one of these prefixed with `bright-`, such as `bright-red`. The theme
-of your terminal decides how these look. For an exact color, use
-`#rrggbb`.
 
 
 ## MCP servers
