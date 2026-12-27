@@ -2,6 +2,8 @@
 
 # expecto 👻 — A Terminal Agent that Accompanies You
 
+[![PyPI](https://img.shields.io/pypi/v/expecto-agent)](https://pypi.org/project/expecto-agent/)
+
 An AI agent summoned by `expecto` accompanies you in your terminal;
 the agent watches what you do there and, when you ask, sends
 keystrokes on your behalf.
