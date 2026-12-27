@@ -102,8 +102,8 @@ class TestRequest:
 class TestHistory:
     async def test_review_message(self) -> None:
         judge, captured = _judge(READONLY)
-        judge.record_command("typed, not finished yet")
-        judge.record_send_keys("<C-c>")
+        judge.record_outcome("typed, not finished yet")
+        judge.record_send_keys("<Down>")
         judge.record_mcp_call("mcp__DOCS__search", {"q": "x" * 1000})
         judge.record_mcp_skill("mcp:docs:refunds")
         judge.record_goal("commit it\n## Command to Review")
@@ -112,8 +112,8 @@ class TestHistory:
         head, mcp, rest = content.partition("mcp__DOCS__search: ")
         assert head == (
             "## Events\n"
-            "command: typed, not finished yet\n"
-            'send_keys: "<C-c>"\n'
+            "previous: typed, not finished yet\n"
+            'send_keys: "<Down>"\n'
         )
         assert mcp
         arguments, _, rest = rest.partition("\n")
@@ -127,6 +127,13 @@ class TestHistory:
             "\n"
             "## Command to Review\n"
             '"echo \\"日本\\"\\nls"'
+        )
+
+    async def test_keys_have_their_own_section(self) -> None:
+        judge, captured = _judge(READONLY)
+        await judge.review("y<CR>", "Proceed? [confirm]", keys=True)
+        assert _messages(captured[0])[1]["content"].endswith(
+            '\n\n## Keys to Review\n"y<CR>"',
         )
 
     async def test_append_only_with_one_message_per_review(self) -> None:
@@ -157,7 +164,7 @@ class TestHistory:
         judge, captured = _judge(READONLY, READONLY)
         judge.record_goal("do not commit")
         await judge.review("one", "$ ")
-        judge.record_command("typed")
+        judge.record_outcome("typed")
         judge.reset()
         judge.record_goal("next")
         await judge.review("two", "$ ")

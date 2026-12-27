@@ -39,8 +39,8 @@ End-to-end tests run a real expecto against llama.cpp's `llama-server` with a sm
 | `executor` | execution loop | `Execution.md` |
 | `keys` | key notation of `send_keys` | `Execution.md` |
 | `settle` | waiting for a command to finish | `Execution.md` |
-| `safeguard` | confirmation of commands and of skills from MCP servers, stored approvals | `Safeguard.md`, `Skills.md` |
-| `judge` | the LLM conversation that reviews commands | `Safeguard.md` |
+| `safeguard` | confirmation of commands, keys, and skills from MCP servers, stored approvals | `Safeguard.md`, `Skills.md` |
+| `judge` | the LLM conversation that reviews commands and keys | `Safeguard.md` |
 | `dangerous` | dangerous-command patterns | `Safeguard.md` |
 | `llm_client` | LLM requests, history, compaction, system prompt, JSONL log | `Conversation.md`, `Execution.md` |
 | `config` | `config.toml` | `Config.md` |

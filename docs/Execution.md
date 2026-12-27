@@ -10,9 +10,11 @@ expecto uses the Chat Completions API because compatible backends support the Re
 
 ## 2. Terminal tools
 
-- `run_command` types one command followed by Enter, then returns the new output. Every command is reviewed first (`Safeguard.md`).
+- `run_command` types one command followed by Enter, then returns the new output.
 - `send_keys` types raw keys for interactive prompts, full-screen programs, and interrupts, then returns the visible screen and cursor position because position matters more than new output in such programs.
 - `wait` types nothing. It waits for the command that is still running, then returns the output since the last result (§4).
+
+Commands and keys are reviewed before they are typed (`Safeguard.md`).
 
 See `Skills.md` for `load_skill` and `MCP.md` for MCP tools.
 
@@ -31,7 +33,7 @@ At the end of an execution, expecto sends Enter once more to leave the user at a
 | shell state | Enter at the end |
 |:--|:--|
 | `READY` | always |
-| `INIT` | only if expecto typed something and the LLM gave a final answer: the LLM is unlikely to finish while a question is open |
+| `INIT` | only if expecto typed something, the LLM gave a final answer, and the user did not decline what it wanted to type last: the LLM is unlikely to finish while a question is open, but the user may have declined the answer to one |
 | `RUNNING` | never |
 
 A network device therefore shows no new prompt after an answer for which expecto typed nothing. The user may have asked about a question that is waiting on the screen, and expecto cannot tell it from a prompt.

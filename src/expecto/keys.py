@@ -37,6 +37,12 @@ _NAMED_KEYS: dict[str, bytes] = {
     "f12": b"\x1b[24~",
 }
 
+# Keys that only move the cursor or scroll, in any program.
+MOVEMENT_KEYS: frozenset[bytes] = frozenset(
+    _NAMED_KEYS[name]
+    for name in ("up", "down", "right", "left", "home", "end", "pgup", "pgdn")
+)
+
 # <C-x> for the control characters.
 _CTRL_KEYS = "abcdefghijklmnopqrstuvwxyz@[\\]^_"
 

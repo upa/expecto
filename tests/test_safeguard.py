@@ -21,6 +21,7 @@ from expecto.dangerous import DangerousCommandMatcher
 from expecto.input_router import InputRouter
 from expecto.io_relay import IORelay
 from expecto.judge import CommandReview, Judge, JudgeError, RiskLevel
+from expecto.keys import parse_key_units
 from expecto.safeguard import (
     ApprovalStore,
     Decision,
@@ -41,7 +42,9 @@ class CannedJudge(Judge):
         self.delay = 0.0
         self.calls = 0
 
-    async def review(self, command: str, terminal_line: str) -> CommandReview:
+    async def review(
+        self, text: str, terminal_line: str, *, keys: bool = False,
+    ) -> CommandReview:
         self.calls += 1
         await asyncio.sleep(self.delay)
         if self.error is not None:
@@ -209,6 +212,52 @@ class TestLevels:
         assert "! Matched dangerous pattern:" in screen
         session.key(b"y")
         assert await task is Decision.RUN
+
+    async def test_dangerous_pattern_in_keys(self, session: Session) -> None:
+        keys = "write erase<CR>"
+        task = asyncio.create_task(
+            session.safeguard("destructive").approve(keys, parse_key_units(keys)),
+        )
+        await session.shows("[y/N]")
+        screen = "\n".join(session.screen())
+        assert "▸ keys: write erase<CR>" in screen
+        assert "! Matched dangerous pattern:" in screen
+        session.key(b"n")
+        assert await task is Decision.DECLINE
+
+    async def test_no_text_of_the_program_beside_the_keys(
+        self, session: Session,
+    ) -> None:
+        session.child_writes(b"\x1b[2J\x1b[H" + b"0123456789abcdefghijklmnop\r\n" * 9)
+        session.child_writes(b"\x1b[H")
+        session.judge.risk = "destructive"
+        task = asyncio.create_task(session.safeguard().approve("y", [b"y"]))
+        await session.shows("[y/N]")
+        assert session.screen()[1:] == [
+            "▸ keys: y", "! Risk: destructive - because", "", "Approve? [y/N]",
+        ]
+        session.key(b"n")
+        assert await task is Decision.DECLINE
+
+    async def test_approval_of_keys_cannot_be_stored(self, session: Session) -> None:
+        session.judge.risk = "unknown"
+        session.approvals.allow_for_session("y")
+        task = asyncio.create_task(session.safeguard().approve("y", [b"y"]))
+        await session.shows("[y/N]")
+        session.key(b"n")
+        assert await task is Decision.DECLINE
+
+    @pytest.mark.parametrize(("level", "keys", "reviewed"), [
+        ("unknown", "y", True),
+        ("unknown", "<Up><CR>", True),
+        ("unknown", "<Up><PgDn><Home>", False),
+        ("never", "y", False),
+    ])
+    def test_which_keys_are_reviewed(
+        self, session: Session, level: ConfirmLevel, keys: str, reviewed: bool,
+    ) -> None:
+        units = parse_key_units(keys)
+        assert session.safeguard(level).needs_review(units) is reviewed
 
     async def test_never_skips_the_judge_but_not_the_delay(self, session: Session) -> None:
         task = _start(session.safeguard("never"), "write erase")

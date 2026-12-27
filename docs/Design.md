@@ -47,8 +47,7 @@ Passwords typed without echo do not appear on the screen, so they do not reach t
 
 ### Open issues: human oversight
 
-- `send_keys` is not reviewed at all, although it can run any shell command. Holding back Enter would not be enough: in a full-screen program every key takes effect at once.
-- The review of `run_command` depends on an LLM, and text on the terminal can still influence which commands the agent chooses. Nothing limits a session to read-only operations.
+- The review of commands and keys depends on an LLM, and text on the terminal can still influence which commands the agent chooses. Nothing limits a session to read-only operations.
 - Asking too often teaches the user to approve without reading.
 
 ### Open issues: secrets

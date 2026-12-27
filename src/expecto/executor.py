@@ -60,6 +60,12 @@ DECLINED_TOOL_OUTPUT = (
     "goal cannot be achieved without it."
 )
 
+DECLINED_KEYS_OUTPUT = (
+    "The keys were not typed: the user declined them. The terminal is as it "
+    "was before. Take a different approach, or stop calling tools and explain "
+    "why the goal cannot be achieved without them."
+)
+
 DECLINED_SKILL_OUTPUT = (
     "The skill was not loaded: the user declined it. Do not load it again. "
     "Continue without it, or stop calling tools and explain why the goal "
@@ -212,6 +218,7 @@ class Executor:
         self._nudge_pending: bool = False
         # Whether this execution has typed anything.
         self._typed: bool = False
+        # How many times in a row the user has declined something.
         self._declines: int = 0
 
     async def _thinking(
@@ -260,7 +267,9 @@ class Executor:
                             fd, Mark.PROBLEM, "Error: empty response from the LLM",
                             start=fresh_line(fd),
                         )
-                    answered = stream.started
+                    # What was declined may have been the answer to a
+                    # question that is still open.
+                    answered = stream.started and not self._declines
                     stream.close()
                     return
                 # Text alongside tool calls (the model narrating before a
@@ -318,7 +327,7 @@ class Executor:
     def restore_prompt(self, answered: bool = False) -> None:
         """Leave the user at a fresh prompt, unless Enter could answer a
         question or reach a program (docs/Execution.md §3). answered: the
-        execution ended with a final answer."""
+        execution ended with a final answer and leaves no question open."""
         state = self._screen.shell_state
         at_prompt = state is ShellState.READY or (
             answered and self._typed and state is ShellState.INIT
@@ -396,12 +405,24 @@ class Executor:
         error = check_command(command)
         if error is not None:
             return f"Error: {error}"
+        if not await self._approve(command):
+            return DECLINED_TOOL_OUTPUT
+        self._typed = True
+        mark = self._screen.mark()
+        return await self._observe(
+            self._type_command(command), lambda: self._output_since(mark),
+            interrupted="The user interrupted the task: Ctrl-C was sent to the terminal.",
+        )
+
+    async def _approve(self, text: str, keys: list[bytes] | None = None) -> bool:
+        """Have a command, or keys, approved, and leave the cursor where
+        they are to be typed."""
         try:
-            decision = await self._safeguard.approve(command)
+            decision = await self._safeguard.approve(text, keys)
             if decision is Decision.DECLINE:
                 self._declines += 1
-                self._judge.record_command("declined by the user")
-                return DECLINED_TOOL_OUTPUT
+                self._judge.record_outcome("declined by the user")
+                return False
             if decision is Decision.RUN and not self._nudge_pending:
                 # Only the user's screen moves to a new line. A newline for
                 # the child, as in _nudge_prompt, could confirm something:
@@ -413,15 +434,10 @@ class Executor:
                 write_all(self._stdout_fd, f"\r\n{move}".encode())
             await self._nudge_prompt()
         except asyncio.CancelledError:
-            self._judge.record_command("interrupted by the user before it was typed")
+            self._judge.record_outcome("interrupted by the user before it was typed")
             raise
         self._declines = 0
-        self._typed = True
-        mark = self._screen.mark()
-        return await self._observe(
-            self._type_command(command), lambda: self._output_since(mark),
-            interrupted="The user interrupted the task: Ctrl-C was sent to the terminal.",
-        )
+        return True
 
     async def _observe(
         self,
@@ -450,14 +466,21 @@ class Executor:
         # to a network device.
         self._screen.shell_state = ShellState.INIT
         try:
-            result = await self._type([char.encode() for char in command] + [b"\n"])
-        except asyncio.CancelledError:
-            self._judge.record_command("interrupted by the user")
-            raise
+            return await self._type_reviewed(
+                [char.encode() for char in command] + [b"\n"],
+            )
         finally:
             self._relay.flush_sgr_reset()
+
+    async def _type_reviewed(self, units: list[bytes]) -> SettleResult:
+        """Type what was reviewed, and tell the judge what became of it."""
+        try:
+            result = await self._type(units)
+        except asyncio.CancelledError:
+            self._judge.record_outcome("interrupted by the user")
+            raise
         unfinished = result is SettleResult.UNFINISHED
-        self._judge.record_command("typed, not finished yet" if unfinished else "typed")
+        self._judge.record_outcome("typed, not finished yet" if unfinished else "typed")
         return result
 
     async def _send_keys(self, keys: str) -> str:
@@ -468,10 +491,16 @@ class Executor:
             units = parse_key_units(keys)
         except ValueError as exc:
             return f"Error: {exc}"
-        self._judge.record_send_keys(keys)
+        if self._safeguard.needs_review(units):
+            if not await self._approve(keys, units):
+                return DECLINED_KEYS_OUTPUT
+            typing = self._type_reviewed(units)
+        else:
+            self._judge.record_send_keys(keys)
+            typing = self._type(units)
         self._typed = True
         return await self._observe(
-            self._type(units), self._visible_screen,
+            typing, self._visible_screen,
             interrupted="The task was interrupted by the user. "
             "Ctrl-C was sent to the terminal.",
         )

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from expecto.fdio import write_all
 from expecto.judge import RISK_LEVELS, JudgeError, stricter
+from expecto.keys import MOVEMENT_KEYS
 from expecto.query_ui import display_width
 from expecto.style import (
     Mark,
@@ -143,8 +144,8 @@ def _other_files(files: dict[str, int]) -> str:
 
 
 class _CommandPreview:
-    """A command awaiting the user's decision, shown below the cursor's
-    line with a footer. It stays on the screen; only the footer's
+    """A command, or keys, awaiting the user's decision, shown below the
+    cursor's line with a footer. It stays on the screen; only the footer's
     last line changes while the user decides."""
 
     def __init__(self, stdout_fd: int, command: str) -> None:
@@ -162,7 +163,7 @@ class _CommandPreview:
         return sum(_rows(line.text, cols) for line in self._lines + footer) <= screen_rows
 
     def draw(self, footer: list[_Line]) -> None:
-        _write_lines(self._stdout_fd, self._lines + footer, control="\r\n")
+        _write_lines(self._stdout_fd, self._lines + footer, control="\r\n\x1b[J")
         self._last_line = footer[-1].text
 
     def replace_last_line(self, line: str) -> None:
@@ -184,7 +185,7 @@ class Decision(enum.Enum):
 
 
 class Safeguard:
-    """Decides whether a reviewed command may be typed (docs/Safeguard.md)
+    """Decides whether a command or keys may be typed (docs/Safeguard.md)
     and whether a skill from an MCP server may be loaded (docs/Skills.md §3)."""
 
     def __init__(
@@ -209,13 +210,19 @@ class Safeguard:
         # The content of each allowed skill, by server and URI.
         self._allowed_skills: dict[tuple[str, str], frozenset[tuple[str, str]]] = {}
 
-    async def approve(self, command: str) -> Decision:
-        """Decide whether to type the command. Ctrl-C arrives as
-        cancellation."""
-        preview = _CommandPreview(self._stdout_fd, command)
+    def needs_review(self, keys: list[bytes]) -> bool:
+        """Whether these keys of send_keys go through approve()."""
+        return self._confirm_level != "never" and not MOVEMENT_KEYS.issuperset(keys)
+
+    async def approve(self, text: str, keys: list[bytes] | None = None) -> Decision:
+        """Decide whether to type a command, or the keys that text spells.
+        Ctrl-C arrives as cancellation."""
+        preview = _CommandPreview(
+            self._stdout_fd, text if keys is None else f"keys: {text}",
+        )
         with self._relay.pty_held():
             try:
-                decision = await self._decide(command, preview)
+                decision = await self._decide(text, keys, preview)
             except asyncio.CancelledError:
                 preview.end_line()
                 raise
@@ -223,17 +230,20 @@ class Safeguard:
                 preview.end_line()
             return decision
 
-    async def _decide(self, command: str, preview: _CommandPreview) -> Decision:
+    async def _decide(
+        self, text: str, keys: list[bytes] | None, preview: _CommandPreview,
+    ) -> Decision:
         level = self._confirm_level
         if level == "never":
             return await self._confirm(preview, [], needs_yes=False)
 
-        matched = self._dangerous_matcher.match(command)
+        typed = text if keys is None else b"".join(keys).decode()
+        matched = self._dangerous_matcher.match(typed)
         storable: str | None = None
         try:
             async with spinner(self._stdout_fd):
                 review = await self._judge.review(
-                    command, self._screen.get_cursor_line(),
+                    text, self._screen.get_cursor_line(), keys=keys is not None,
                 )
         except JudgeError as exc:
             cause = one_line(str(exc), _ERROR_MAX_CHARS)
@@ -248,9 +258,9 @@ class Safeguard:
             reason = one_line(review.reason, _REASON_MAX_CHARS)
             problem = f"Risk: {risk}" + (f" - {reason}" if reason else "")
             needs_yes = RISK_LEVELS.index(risk) >= RISK_LEVELS.index(level)
-            if needs_yes and risk == "unknown" and "\n" not in command:
-                storable = command
-                needs_yes = not self._approvals.allows(command)
+            if needs_yes and risk == "unknown" and keys is None and "\n" not in text:
+                storable = text
+                needs_yes = not self._approvals.allows(text)
         notes = [_marked(Mark.PROBLEM, problem)]
         if matched is not None:
             pattern = one_line(matched, _REASON_MAX_CHARS)

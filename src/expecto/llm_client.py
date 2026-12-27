@@ -50,9 +50,9 @@ program: an editor (vim, emacs, nano), a shell, or a prompt. A line break \
 in the keys string is also typed as Enter. Backslash escapes such as \
 "\\n" are NOT interpreted: they are typed as a backslash and a letter.
 - Call one tool at a time: review each result before deciding the next action.
-- Each command is reviewed before it runs, and the user may decline it. \
-When that happens, do not send the same command again: take a different \
-approach, or stop and explain.
+- Each command and each send_keys call is reviewed before it is typed, and \
+the user may decline it. When that happens, do not send the same one again: \
+take a different approach, or stop and explain.
 - If you are not sure what environment the CLI is running on (which OS, or \
 which router/switch product, etc.), first run a command that reveals it \
 (e.g. `uname` on a Unix system, `show version` on a network device).
@@ -267,7 +267,11 @@ TOOLS = [
         "send_keys",
         "Type raw keystrokes into the user's terminal, wait until the "
         "output settles, and return the visible screen with the cursor "
-        "position. Plain characters are typed as-is, including "
+        "position. The keys are reviewed before they are typed, and the "
+        "user may decline them. Each call takes time, so send all the keys "
+        "up to the point where you need to see the screen in one call. To "
+        "run a command at a shell prompt, use run_command instead. Plain "
+        "characters are typed as-is, including "
         "non-ASCII text such as Japanese, which is sent as UTF-8; "
         "special keys use "
         "angle-bracket notation: <CR> (Enter), <Esc>, <Tab>, <BS>, "
