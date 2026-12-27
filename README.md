@@ -2,13 +2,14 @@
 
 # expecto 👻 — A Terminal Agent that Accompanies You
 
-An AI agent summoned by `expecto` accompanies you in your terminal,
-and when you give it a goal, it sends keystrokes on your behalf until
-the goal is achieved.
+An AI agent summoned by `expecto` accompanies you in your terminal;
+the agent watches what you do there and, when you ask, sends
+keystrokes on your behalf.
 
-In contrast to *coding agents*, to which users entrust their
-computers, an *accompanying terminal agent* shares the terminal with
-users and collaborates with them on it.
+In contrast to *coding agents*, which operate the computer while you
+just watch their output, an *accompanying terminal agent* keeps the
+terminal as the interface between you and the computer, where you and
+the agent collaborate.
 
 https://github.com/user-attachments/assets/923a9fda-c743-4dfb-a812-ad08a0391574
 
