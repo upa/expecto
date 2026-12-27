@@ -65,15 +65,12 @@ class SlashCommandRunner:
         """Run one command and show its result. Runs as the relay's
         execution task, like a query."""
         try:
-            # The child's output would mix with the spinner.
-            self._relay.pause_pty()
             try:
-                async with spinner(self._stdout_fd):
-                    mark, message = Mark.NOTICE, await self._run(text)
+                with self._relay.pty_held():
+                    async with spinner(self._stdout_fd):
+                        mark, message = Mark.NOTICE, await self._run(text)
             except SlashCommandError as exc:
                 mark, message = Mark.PROBLEM, str(exc)
-            finally:
-                self._relay.resume_pty()
             show(self._stdout_fd, mark, message)
         except asyncio.CancelledError:
             show(

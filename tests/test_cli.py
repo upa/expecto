@@ -127,7 +127,6 @@ class TestStatus:
         [
             (status, "\x1b[32m● \x1b[90mexpecto: hello"),
             (warn, "\x1b[31m! expecto: warning: hello"),
-            (fail, "\x1b[31m! expecto: error: hello"),
         ],
     )
     def test_marked_on_a_terminal_only(
@@ -139,6 +138,12 @@ class TestStatus:
         monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
         write("hello")
         assert capfd.readouterr().err == f"{line}\x1b[0m\n"
+
+    def test_fail_exits(self, capfd: pytest.CaptureFixture[str]) -> None:
+        with pytest.raises(SystemExit) as exc_info:
+            fail("hello")
+        assert exc_info.value.code == 1
+        assert capfd.readouterr().err == "expecto: error: hello\n"
 
 
 class TestStartupErrors:

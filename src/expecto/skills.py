@@ -12,20 +12,13 @@ if TYPE_CHECKING:
 SKILL_FILE = "SKILL.md"
 FRONTMATTER_FENCE = "---"
 
-# Begins the name of a skill from an MCP server, "mcp:<server>:<skill>".
-# The names of the user's own skills cannot begin with it, so neither kind
-# can pass for the other.
+# Begins the name of a skill from an MCP server (docs/Skills.md §3.1).
 MCP_SKILL_PREFIX = "mcp:"
 
 
 @dataclass(frozen=True)
 class Skill:
-    """One skill from <skills_dir>/<name>/SKILL.md (docs/Skills.md).
-
-    The description is what the model selects on (it is listed in the
-    system prompt); the body is what load_skill returns; files are the
-    other files bundled in the skill directory, which load_skill can
-    serve too."""
+    """One skill from <skills_dir>/<name>/SKILL.md (docs/Skills.md)."""
 
     name: str            # the directory name, which is authoritative
     description: str
@@ -34,68 +27,60 @@ class Skill:
     files: tuple[str, ...] = ()   # bundled files, relative to path
 
 
+class _UnusableSkillError(Exception):
+    """The message is for the user."""
+
+
 def load_skills(skills_dir: str) -> tuple[list[Skill], list[str]]:
     """Load every skill under skills_dir, sorted by name.
 
-    Returns (skills, warnings). A skill that cannot be used — no
-    SKILL.md, no frontmatter, no description — is reported and left out;
-    a missing skills_dir is normal and yields no skills."""
+    Returns (skills, warnings). A skill that cannot be used is reported and
+    left out; a missing skills_dir is normal and yields no skills."""
     warnings: list[str] = []
-    try:
-        entries = sorted(os.listdir(skills_dir))
-    except OSError:
-        return [], warnings
-
     skills: list[Skill] = []
-    for entry in entries:
-        if entry.startswith("."):
+    try:
+        names = sorted(os.listdir(skills_dir))
+    except OSError:
+        names = []
+    for name in names:
+        directory = os.path.join(skills_dir, name)
+        if name.startswith(".") or not os.path.isdir(directory):
             continue
-        directory = os.path.join(skills_dir, entry)
-        if not os.path.isdir(directory):
-            continue
-        skill = _load_skill(entry, directory, warnings)
-        if skill is not None:
-            skills.append(skill)
+        try:
+            skills.append(_load_skill(name, directory, warnings))
+        except _UnusableSkillError as exc:
+            warnings.append(f"skill {name}: {exc}; skipped")
     return skills, warnings
 
 
-def _load_skill(name: str, directory: str, warnings: list[str]) -> Skill | None:
-    path = os.path.join(directory, SKILL_FILE)
+def _load_skill(name: str, directory: str, warnings: list[str]) -> Skill:
     if name.startswith(MCP_SKILL_PREFIX):
-        warnings.append(
-            f"skill {name}: {directory}: the name begins with "
-            f"{MCP_SKILL_PREFIX!r}, which is for skills from MCP servers; skipped",
+        raise _UnusableSkillError(
+            f"{directory}: the name begins with {MCP_SKILL_PREFIX!r}, "
+            "which is for skills from MCP servers",
         )
-        return None
+    path = os.path.join(directory, SKILL_FILE)
     try:
         with open(path) as f:
             text = f.read()
     except OSError as exc:
-        warnings.append(f"skill {name}: {path}: {exc.strerror or exc}; skipped")
-        return None
+        raise _UnusableSkillError(f"{path}: {exc.strerror or exc}") from exc
 
     frontmatter, body = _split_frontmatter(text)
     if frontmatter is None:
-        warnings.append(
-            f"skill {name}: {path}: no '---' frontmatter block; skipped",
-        )
-        return None
-
+        raise _UnusableSkillError(f"{path}: no '---' frontmatter block")
     description = frontmatter.get("description", "")
     if not description:
-        warnings.append(
-            f"skill {name}: {path}: frontmatter has no description "
-            "(the model selects a skill by its description); skipped",
+        raise _UnusableSkillError(
+            f"{path}: frontmatter has no description "
+            "(the model selects a skill by its description)",
         )
-        return None
-
     declared = frontmatter.get("name")
     if declared and declared != name:
         warnings.append(
             f"skill {name}: {path}: frontmatter name {declared!r} does not match "
             f"the directory; using {name!r}",
         )
-
     return Skill(
         name=name,
         description=description,
@@ -107,8 +92,7 @@ def _load_skill(name: str, directory: str, warnings: list[str]) -> Skill | None:
 
 def _bundled_files(directory: str) -> tuple[str, ...]:
     """The files sitting next to SKILL.md, as paths relative to the skill
-    directory. These are offered to the model so it can pull one in with
-    load_skill when the instructions refer to it."""
+    directory."""
     found: list[str] = []
     for root, dirs, names in os.walk(directory):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
@@ -134,20 +118,15 @@ def _split_frontmatter(text: str) -> tuple[dict[str, str] | None, str]:
         if line.strip() == FRONTMATTER_FENCE:
             return fields, "\n".join(lines[index + 1:])
         key, sep, value = line.partition(":")
-        if not sep:
-            continue
-        fields[key.strip()] = value.strip().strip("\"'")
+        if sep:
+            fields[key.strip()] = value.strip().strip("\"'")
     # Unterminated block: the whole file was a header.
     return None, text
 
 
 def render_skill(skill: Skill) -> str:
-    """The text load_skill hands back for a skill itself.
-
-    Any bundled files are advertised at the end, with how to fetch one.
-    They are never suggested via run_command: the skill lives on the
-    machine expecto runs on, while the terminal may be an ssh session or
-    a device CLI where that path does not exist."""
+    """The text load_skill hands back for a skill itself. The bundled files
+    are advertised at the end."""
     return f"# Skill: {skill.name}\n\n{skill.body}" + _files_note(
         skill.name, skill.files,
     )

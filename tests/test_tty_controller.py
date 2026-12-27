@@ -38,7 +38,7 @@ class TestTTYControllerWithPTY:
         ctrl._is_tty = True
         ctrl._original_termios = None
 
-        ctrl.set_pty_window_size(self.slave_fd, 40, 120)
+        termios.tcsetwinsize(self.slave_fd, (40, 120))
         rows, cols = ctrl.get_window_size()
         assert rows == 40
         assert cols == 120

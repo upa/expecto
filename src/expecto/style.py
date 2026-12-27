@@ -67,25 +67,9 @@ def set_colors(colors: Colors) -> None:
     _colors = colors
 
 
-def sgr() -> str:
-    """The escape sequence for expecto's text without a mark, the agent's
-    answer, and the commands that the agent types."""
-    return f"\x1b[{_colors.text}m"
-
-
-def query_sgr() -> str:
-    """The escape sequence for the query prompt and the text typed into it."""
-    return f"\x1b[{_colors.query}m"
-
-
-def slash_command_sgr() -> str:
-    """The escape sequence for a command to expecto typed into the query line."""
-    return f"\x1b[{_colors.slash_command}m"
-
-
-def code_sgr() -> str:
-    """The escape sequence for code in the agent's answer."""
-    return f"\x1b[{_colors.code}m"
+def sgr(role: str = "text") -> str:
+    """The escape sequence for one of the Colors."""
+    return f"\x1b[{getattr(_colors, role)}m"
 
 
 class Mark(StrEnum):
@@ -95,15 +79,9 @@ class Mark(StrEnum):
     NOTICE = "●"  # a notice or a result
     PROBLEM = "!"  # a risk, a warning, or an error
 
-
-def mark_sgr(mark: Mark) -> str:
-    """The escape sequence for the mark."""
-    params = {
-        Mark.ACTION: _colors.action,
-        Mark.NOTICE: _colors.notice,
-        Mark.PROBLEM: _colors.problem,
-    }[mark]
-    return f"\x1b[{params}m"
+    @property
+    def sgr(self) -> str:
+        return sgr(self.name.lower())
 
 
 def show(
@@ -111,8 +89,7 @@ def show(
 ) -> None:
     """Write text to the user's terminal, each line after the mark. The text
     has the color of the mark, except in a notice."""
-    text_sgr = sgr() if mark is Mark.NOTICE else ""
-    prefix = f"{mark_sgr(mark)}{mark} {text_sgr}"
+    prefix = f"{mark.sgr}{mark} {sgr() if mark is Mark.NOTICE else ''}"
     lines = "\r\n".join(prefix + line for line in text.splitlines())
     write_all(fd, f"{start}{lines}\x1b[0m{end}".encode())
 
@@ -122,19 +99,27 @@ def is_hidden(ch: str) -> bool:
     return unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp")
 
 
+def excerpt(text: str, max_chars: int) -> str:
+    return text if len(text) <= max_chars else text[:max_chars] + "..."
+
+
 def one_line(text: str, max_chars: int) -> str:
     """Text from an LLM or a backend, made safe to show in one line."""
     cleaned = "".join(" " if is_hidden(ch) else ch for ch in text)
-    cleaned = " ".join(cleaned.split())
-    return cleaned if len(cleaned) <= max_chars else cleaned[:max_chars] + "..."
+    return excerpt(" ".join(cleaned.split()), max_chars)
+
+
+def terminal_size(fd: int) -> tuple[int, int]:
+    """The rows and columns, 24 x 80 where unknown."""
+    try:
+        size = os.get_terminal_size(fd)
+    except OSError:
+        return 24, 80
+    return size.lines or 24, size.columns or 80
 
 
 def terminal_columns(fd: int) -> int:
-    try:
-        cols = os.get_terminal_size(fd).columns
-    except OSError:
-        cols = 80
-    return cols if cols > 0 else 80
+    return terminal_size(fd)[1]
 
 
 def fresh_line(fd: int) -> str:

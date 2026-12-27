@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fcntl
 import os
 import pty
@@ -17,8 +18,9 @@ import pytest
 from expecto import safeguard as safeguard_module
 from expecto.config import ConfirmLevel
 from expecto.dangerous import DangerousCommandMatcher
+from expecto.input_router import InputRouter
 from expecto.io_relay import IORelay
-from expecto.judge import CommandReview, JudgeError, RiskLevel
+from expecto.judge import CommandReview, Judge, JudgeError, RiskLevel
 from expecto.safeguard import (
     ApprovalStore,
     Decision,
@@ -31,7 +33,7 @@ from tests.mcp_inprocess import skill_entry, skill_md
 ROWS, COLS = 12, 40
 
 
-class CannedJudge:
+class CannedJudge(Judge):
     def __init__(self) -> None:
         self.risk: RiskLevel = "readonly"
         self.reason = "because"
@@ -71,8 +73,13 @@ class Session:
         self._stream = pyte.ByteStream(self._user)
         self.raw = bytearray()
         self.judge = CannedJudge()
-        self.relay = IORelay()
         self.child = ScreenBuffer(rows=ROWS, cols=COLS)
+        router = InputRouter(
+            write_to_pty=lambda d: None,
+            on_query_submit=lambda q: None,
+            on_query_cancel=lambda: None,
+        )
+        self.relay = IORelay(input_router=router, screen_buffer=self.child)
         self.approvals_path = approvals_path
         self.approvals = ApprovalStore(str(approvals_path))
 
@@ -572,12 +579,20 @@ class TestSkillApproval:
             session.screen()
 
     async def test_child_output_is_held_back_until_the_answer(
-        self, session: Session,
+        self, session: Session, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Also after Ctrl-C."""
         paused: list[str] = []
-        session.relay.pause_pty = lambda: paused.append("pause")  # ty: ignore[invalid-assignment]
-        session.relay.resume_pty = lambda: paused.append("resume")  # ty: ignore[invalid-assignment]
+
+        @contextlib.contextmanager
+        def pty_held() -> Iterator[None]:
+            paused.append("pause")
+            try:
+                yield
+            finally:
+                paused.append("resume")
+
+        monkeypatch.setattr(session.relay, "pty_held", pty_held)
         task = self._ask(session.safeguard())
         await session.shows("Load?")
         assert paused == ["pause"]

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from expecto.style import code_sgr, sgr
+from expecto.style import sgr
 
 _TOKEN = re.compile(r"\n|`+|\*{2,}|^#+", re.MULTILINE)
 _OPENING = re.compile(r"`(?!`)|\*\*(?=\*?[^\s*])|#{1,6}(?= )")
@@ -20,7 +20,7 @@ _NOT_BOLD = "\x1b[22m"
 
 def _styled(mark: str, text: str) -> str:
     if mark == "`":
-        return f"{code_sgr()}{text}{sgr()}"
+        return f"{sgr('code')}{text}{sgr()}"
     if mark == "#":
         renderer = MarkdownRenderer(line_start=False)
         text = (renderer.feed(text) + renderer.flush()).replace(_NOT_BOLD, "")

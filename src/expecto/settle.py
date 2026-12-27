@@ -46,8 +46,8 @@ async def wait_settle(
     """Wait until no output arrives for settle_ms, or until
     settle_timeout_ms have passed.
 
-    output_seen is set by the relay pump on every chunk of pty output; the
-    functions of this module own clearing it (single consumer)."""
+    The relay sets output_seen on every chunk of pty output, and the
+    functions of this module clear it."""
     output_seen.clear()
     loop = asyncio.get_running_loop()
     start = loop.time()

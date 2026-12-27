@@ -27,7 +27,7 @@ End-to-end tests run a real expecto against llama.cpp's `llama-server` with a sm
 | `cli` | entry point, arguments, session setup and shutdown | `Design.md` |
 | `tty_controller` | raw mode, window size | `Design.md` |
 | `pty_manager` | pty, child process | `Design.md` |
-| `io_relay` | relay, execution task, waiting for output and keys | `Design.md` |
+| `io_relay` | relay, execution task, waiting for keys | `Design.md` |
 | `fdio` | the fd-write helper that every write goes through | |
 | `input_router` | state machine, hotkey, query-line editing | `Terminal.md` |
 | `response_filter` | terminal responses in the input | `Terminal.md` |

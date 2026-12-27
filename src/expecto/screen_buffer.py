@@ -58,6 +58,12 @@ class _Screen(pyte.HistoryScreen):
             super().select_graphic_rendition(*attrs)
 
 
+def _strip_blank_end(lines: list[str]) -> list[str]:
+    while lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
 @dataclass(frozen=True)
 class ScreenMark:
     """A point-in-time marker of the screen state, for extracting new output."""
@@ -73,18 +79,13 @@ class ScreenBuffer:
         self._screen.history = self._screen.history._replace(top=self._history_top)
         self._stream: pyte.Stream = pyte.Stream(self._screen)
         self._screen.set_mode(pyte.modes.LNM)
-        self._decoder: codecs.IncrementalDecoder = codecs.getincrementaldecoder(
-            "utf-8",
-        )("replace")
+        self._decoder: codecs.IncrementalDecoder = (
+            codecs.getincrementaldecoder("utf-8")("replace")
+        )
 
     def feed(self, data: bytes) -> None:
-        """Feed one chunk of raw pty output to the emulator.
-
-        Decoding is incremental and spans chunks: a multibyte character
-        split across two os.read() boundaries would otherwise become
-        U+FFFD in the text handed to the LLM, which then reads the
-        terminal as garbled — for its own send_keys input as much as for
-        the child's output."""
+        """Feed one chunk of raw pty output to the emulator. The decoder
+        joins a character that is split across two chunks."""
         try:
             self._stream.feed(self._decoder.decode(data))
         except TypeError:
@@ -97,19 +98,14 @@ class ScreenBuffer:
         line = self._screen.buffer[row]
         return "".join(line[col].data for col in range(self._screen.columns)).rstrip()
 
+    def _screen_rows(self) -> list[str]:
+        return _strip_blank_end(
+            [self._render_screen_row(row) for row in range(self._screen.lines)],
+        )
+
     def get_text(self) -> str:
-        history_lines: list[str] = []
-        for line in self._screen.history.top:
-            history_lines.append(self._render_history_line(line))
-
-        screen_lines: list[str] = []
-        for row in range(self._screen.lines):
-            screen_lines.append(self._render_screen_row(row))
-
-        while screen_lines and screen_lines[-1] == "":
-            screen_lines.pop()
-
-        return "\n".join(history_lines + screen_lines)
+        history = [self._render_history_line(line) for line in self._history_top]
+        return "\n".join(history + self._screen_rows())
 
     def mark(self) -> ScreenMark:
         """Record the current screen state and reset change tracking.
@@ -135,7 +131,6 @@ class ScreenBuffer:
         wanted = scrolled - skip
         available = len(self._history_top)
         take = min(wanted, available)
-        truncated = wanted > available
         history_lines = [
             self._render_history_line(line)
             for line in list(self._history_top)[available - take:]
@@ -150,14 +145,12 @@ class ScreenBuffer:
                 start = max(0, mark.cursor_row - scrolled)
             else:
                 start = min(dirty)
-            for row in range(start, max(dirty) + 1):
-                screen_lines.append(self._render_screen_row(row))
+            screen_lines = [
+                self._render_screen_row(row) for row in range(start, max(dirty) + 1)
+            ]
 
-        while screen_lines and screen_lines[-1] == "":
-            screen_lines.pop()
-
-        all_lines = history_lines + screen_lines
-        if truncated:
+        all_lines = history_lines + _strip_blank_end(screen_lines)
+        if wanted > available:
             all_lines.insert(0, "[... earlier output truncated: exceeded scrollback capacity ...]")
         return "\n".join(all_lines)
 
@@ -165,10 +158,7 @@ class ScreenBuffer:
         """Render only the currently visible screen (no scrollback),
         with trailing blank lines trimmed. The right view of a
         full-screen application's state."""
-        lines = [self._render_screen_row(row) for row in range(self._screen.lines)]
-        while lines and lines[-1] == "":
-            lines.pop()
-        return "\n".join(lines)
+        return "\n".join(self._screen_rows())
 
     def get_cursor(self) -> tuple[int, int]:
         """The cursor position as (row, column), 0-based."""

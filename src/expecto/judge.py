@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, get_args
 
 import openai
 from pydantic import BaseModel
 
 from expecto.llm_client import TokenUsage, add_usage, append_log_entry
+from expecto.style import excerpt
 
 if TYPE_CHECKING:
     from openai.types.chat import ChatCompletionMessageParam
@@ -18,9 +19,7 @@ if TYPE_CHECKING:
 RiskLevel = Literal["readonly", "mutating", "unknown", "destructive"]
 
 # From least to most strict.
-RISK_LEVELS: tuple[RiskLevel, ...] = (
-    "readonly", "mutating", "unknown", "destructive",
-)
+RISK_LEVELS: tuple[RiskLevel, ...] = get_args(RiskLevel)
 
 # The most characters of the terminal line and of an MCP call's arguments
 # that a review carries.
@@ -118,12 +117,6 @@ def _encode(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def _excerpt(text: str) -> str:
-    if len(text) <= _EXCERPT_MAX_CHARS:
-        return text
-    return text[:_EXCERPT_MAX_CHARS] + "..."
-
-
 class Judge:
     """The LLM conversation that classifies commands before they run.
 
@@ -134,7 +127,6 @@ class Judge:
     def __init__(self, config: ExpectoConfig, client: openai.AsyncOpenAI) -> None:
         self._client = client
         self._config = config
-        self._reasoning_effort = config.judge_reasoning_effort
         self._timeout_s: float = config.judge_timeout_ms / 1000
         self._log_file = config.log_file
         self._messages: list[ChatCompletionMessageParam] = [
@@ -160,7 +152,7 @@ class Judge:
         self._events.append(f"send_keys: {_encode(keys)}")
 
     def record_mcp_call(self, name: str, arguments: dict[str, object]) -> None:
-        self._events.append(f"{name}: {_excerpt(_encode(arguments))}")
+        self._events.append(f"{name}: {excerpt(_encode(arguments), _EXCERPT_MAX_CHARS)}")
 
     def record_mcp_skill(self, name: str) -> None:
         self._events.append(f"load_skill: {_encode(name)}")
@@ -182,11 +174,11 @@ class Judge:
         """Classify the command. Raises JudgeError when there is no
         usable answer in time; the review stays in the history anyway, so
         the next one can refer to it."""
+        events = "\n".join(self._events) or "(none)"
+        line = _encode(excerpt(terminal_line, _EXCERPT_MAX_CHARS))
         content = (
-            "## Events\n"
-            + ("\n".join(self._events) or "(none)")
-            + f"\n\n## Terminal Line (untrusted)\n{_encode(_excerpt(terminal_line))}"
-            + f"\n\n## Command to Review\n{_encode(command)}"
+            f"## Events\n{events}\n\n## Terminal Line (untrusted)\n{line}"
+            f"\n\n## Command to Review\n{_encode(command)}"
         )
         self._events = []
         model = self._config.judge_model or self._config.model
@@ -216,11 +208,7 @@ class Judge:
             model=model,
             messages=self._messages,
             response_format=_RESPONSE_FORMAT,
-            reasoning_effort=(
-                self._reasoning_effort
-                if self._reasoning_effort is not None
-                else openai.omit
-            ),
+            reasoning_effort=self._config.judge_reasoning_effort or openai.omit,
         )
         add_usage(self.usage, model, response.usage)
         message = response.choices[0].message

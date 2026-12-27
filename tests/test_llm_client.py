@@ -182,7 +182,7 @@ def _client_with_fake_stream(
         events, final = queue.pop(0)
         return _FakeStream(_chunks_from(list(events), final))
 
-    setattr(client._client.chat.completions, "create", fake_create)  # noqa: B010
+    setattr(client.api_client.chat.completions, "create", fake_create)  # noqa: B010
     return client, captured
 
 
@@ -221,12 +221,7 @@ class TestTools:
 class TestParseToolCall:
     def test_run_command(self) -> None:
         client = LLMClient(_make_config())
-        item = _function_call(
-            "call_1",
-            "run_command",
-            '{"command": "df -h"}',
-        )
-        parsed = client._parse_tool_call(item)
+        parsed = client._parse_tool_call("call_1", "run_command", '{"command": "df -h"}')
         assert parsed.call_id == "call_1"
         assert parsed.name == "run_command"
         assert isinstance(parsed.params, RunCommandParams)
@@ -235,8 +230,7 @@ class TestParseToolCall:
 
     def test_send_keys(self) -> None:
         client = LLMClient(_make_config())
-        item = _function_call("call_2", "send_keys", '{"keys": "<C-c>"}')
-        parsed = client._parse_tool_call(item)
+        parsed = client._parse_tool_call("call_2", "send_keys", '{"keys": "<C-c>"}')
         assert isinstance(parsed.params, SendKeysParams)
         assert parsed.params.keys == "<C-c>"
         assert parsed.error is None
@@ -245,12 +239,12 @@ class TestParseToolCall:
         """Some backends send no arguments at all for a tool without any."""
         client = LLMClient(_make_config())
         for arguments in ("{}", ""):
-            parsed = client._parse_tool_call(_function_call("call_5", "wait", arguments))
+            parsed = client._parse_tool_call("call_5", "wait", arguments)
             assert isinstance(parsed.params, WaitParams)
 
     def test_unknown_tool(self) -> None:
         client = LLMClient(_make_config())
-        parsed = client._parse_tool_call(_function_call("call_3", "nonexistent", "{}"))
+        parsed = client._parse_tool_call("call_3", "nonexistent", "{}")
         assert parsed.params is None
         assert parsed.error is not None
         assert "unknown tool" in parsed.error
@@ -258,7 +252,7 @@ class TestParseToolCall:
     def test_invalid_arguments(self) -> None:
         client = LLMClient(_make_config())
         parsed = client._parse_tool_call(
-            _function_call("call_4", "send_keys", '{"key": "not keys"}'),
+            "call_4", "send_keys", '{"key": "not keys"}',
         )
         assert parsed.params is None
         assert parsed.error is not None
@@ -455,7 +449,7 @@ class TestCompaction:
                 ),
             )
 
-        setattr(client._client.chat.completions, "parse", fake_parse)  # noqa: B010
+        setattr(client.api_client.chat.completions, "parse", fake_parse)  # noqa: B010
         # A conversation past the threshold.
         client._messages.append({"role": "user", "content": "old query"})
         client._messages.append({"role": "assistant", "content": "old answer"})
@@ -502,7 +496,7 @@ class TestCompaction:
         summary = HandoffSummary(environment="env", activities="acts", notes="notes")
         for parsed, expected in ((None, []), (summary, ["compacted"])):
             client, _, _ = self._client_for_compaction(parsed)
-            client.set_on_compact(lambda: calls.append("compacted"))
+            client.on_compact = lambda: calls.append("compacted")
             client.finish_query()
             await client.start_query("next", screen_text="$ ")
             assert calls == expected
@@ -571,14 +565,14 @@ class TestCompaction:
     async def test_interrupted_wait_does_not_stop_the_compaction(self) -> None:
         summary = HandoffSummary(environment="e", activities="a", notes="n")
         client, _, _ = self._client_for_compaction(summary)
-        parse = client._client.chat.completions.parse
+        parse = client.api_client.chat.completions.parse
         release = asyncio.Event()
 
         async def slow_parse(**kwargs: object) -> object:
             await release.wait()
             return await cast("Callable[..., Awaitable[object]]", parse)(**kwargs)
 
-        setattr(client._client.chat.completions, "parse", slow_parse)  # noqa: B010
+        setattr(client.api_client.chat.completions, "parse", slow_parse)  # noqa: B010
         client.finish_query()
         query = asyncio.create_task(client.start_query("one", screen_text="$ "))
         await asyncio.sleep(0.01)
@@ -643,7 +637,7 @@ class TestCompaction:
 class TestLLMClient:
     def test_init(self) -> None:
         client = LLMClient(_make_config())
-        assert client._client.api_key == "sk-test"
+        assert client.api_client.api_key == "sk-test"
         assert [_msg(m)["role"] for m in client._messages] == ["system"]
 
     def test_system_prompt_exists(self) -> None:
@@ -670,7 +664,7 @@ class TestLLMClient:
         async def fake_create(**kwargs: object) -> _FakeStream:
             return _FakeStream(_chunks_from([], _completion(_final_message("ok"))))
 
-        setattr(client._client.chat.completions, "create", fake_create)  # noqa: B010
+        setattr(client.api_client.chat.completions, "create", fake_create)  # noqa: B010
         await client.start_query("check disk", screen_text="$ ")
         with open(log_path) as f:
             entries = [json.loads(line) for line in f]
@@ -733,14 +727,14 @@ class TestSkills:
     def test_load_skill_call_is_parsed(self) -> None:
         client = LLMClient(_make_config(), skills=[_skill("bgp")])
         parsed = client._parse_tool_call(
-            _function_call("call_1", "load_skill", '{"name": "bgp"}'),
+            "call_1", "load_skill", '{"name": "bgp"}',
         )
         assert parsed.params == LoadSkillParams(name="bgp")
 
     def test_load_skill_is_unknown_without_skills(self) -> None:
         client = LLMClient(_make_config())
         parsed = client._parse_tool_call(
-            _function_call("call_1", "load_skill", '{"name": "bgp"}'),
+            "call_1", "load_skill", '{"name": "bgp"}',
         )
         assert parsed.params is None
         assert parsed.error == "unknown tool: load_skill"
@@ -778,7 +772,7 @@ class TestMCPSkills:
         ]
         assert "provide skills too: docs." in self._system(client)
         parsed = client._parse_tool_call(
-            _function_call("call_1", "load_skill", '{"name": "mcp:docs:refunds"}'),
+            "call_1", "load_skill", '{"name": "mcp:docs:refunds"}',
         )
         assert parsed.params == LoadSkillParams(name="mcp:docs:refunds")
 
@@ -814,7 +808,7 @@ class TestMCPTools:
         client = LLMClient(_make_config())
         client.set_mcp([MCP_TOOL_DEF])
         parsed = client._parse_tool_call(
-            _function_call("call_1", "mcp__DOCS__search", '{"q": "bgp", "n": 3}'),
+            "call_1", "mcp__DOCS__search", '{"q": "bgp", "n": 3}',
         )
         assert parsed.error is None
         assert parsed.params == MCPToolParams(
@@ -825,7 +819,7 @@ class TestMCPTools:
         client = LLMClient(_make_config())
         client.set_mcp([MCP_TOOL_DEF])
         parsed = client._parse_tool_call(
-            _function_call("call_1", "mcp__DOCS__search", ""),
+            "call_1", "mcp__DOCS__search", "",
         )
         assert parsed.params == MCPToolParams(
             name="mcp__DOCS__search", arguments={},
@@ -835,7 +829,7 @@ class TestMCPTools:
         client = LLMClient(_make_config())
         client.set_mcp([MCP_TOOL_DEF])
         parsed = client._parse_tool_call(
-            _function_call("call_1", "mcp__DOCS__search", "[1, 2]"),
+            "call_1", "mcp__DOCS__search", "[1, 2]",
         )
         assert parsed.params is None
         assert parsed.error is not None
@@ -844,7 +838,7 @@ class TestMCPTools:
     def test_unconfigured_mcp_name_is_unknown(self) -> None:
         client = LLMClient(_make_config())
         parsed = client._parse_tool_call(
-            _function_call("call_1", "mcp__DOCS__search", "{}"),
+            "call_1", "mcp__DOCS__search", "{}",
         )
         assert parsed.params is None
         assert parsed.error == "unknown tool: mcp__DOCS__search"

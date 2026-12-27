@@ -9,10 +9,12 @@ import openai
 import pytest
 
 from expecto.config import ExpectoConfig, MCPServerConfig
+from expecto.input_router import InputRouter
 from expecto.io_relay import IORelay
 from expecto.judge import Judge
 from expecto.llm_client import HandoffSummary, LLMClient, TokenUsage
-from expecto.mcp_client import MCPManager, MCPTool, qualified_tool_name
+from expecto.mcp_client import MCPManager, MCPTool
+from expecto.screen_buffer import ScreenBuffer
 from expecto.skills import Skill
 from expecto.slash_commands import (
     SlashCommand,
@@ -21,6 +23,16 @@ from expecto.slash_commands import (
     is_slash_command,
 )
 from tests.mcp_inprocess import skill_entry
+
+
+def _relay() -> IORelay:
+    router = InputRouter(
+        write_to_pty=lambda d: None,
+        on_query_submit=lambda q: None,
+        on_query_cancel=lambda: None,
+    )
+    return IORelay(input_router=router, screen_buffer=ScreenBuffer())
+
 
 @pytest.mark.parametrize(
     ("text", "expected"),
@@ -92,7 +104,7 @@ class TestRunner:
             ],
             write_to_pty=terminal.typed.append,
             stdout_fd=terminal.fd,
-            relay=IORelay(),
+            relay=_relay(),
         )
 
         async def run(text: str) -> list[str]:
@@ -144,7 +156,7 @@ class TestRunner:
             [SlashCommand("wait", "", "wait", wait)],
             write_to_pty=terminal.typed.append,
             stdout_fd=terminal.fd,
-            relay=IORelay(),
+            relay=_relay(),
         )
         task = asyncio.create_task(runner.execute("/wait"))
         await asyncio.sleep(0.01)
@@ -189,7 +201,7 @@ class TestBuiltinCommands:
             builtin_commands(config, llm, judge, mcp=None, skills=[]),
             write_to_pty=terminal.typed.append,
             stdout_fd=terminal.fd,
-            relay=IORelay(),
+            relay=_relay(),
         )
 
         async def run(text: str) -> list[str]:
@@ -313,8 +325,7 @@ class TestBuiltinCommands:
             ("search", "Search\n\n  the \x1b[31mdocs"), ("get", "x" * 101), ("bare", ""),
         ):
             manager.tools.append(MCPTool(
-                server="docs", tool=tool, description=description,
-                qualified_name=qualified_tool_name("docs", tool), input_schema={},
+                server="docs", tool=tool, description=description, input_schema={},
             ))
         commands = {
             c.name: c for c in builtin_commands(config, llm, judge, manager, skills=[])

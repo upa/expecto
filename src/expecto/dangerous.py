@@ -1,11 +1,10 @@
 from __future__ import annotations
 
+import contextlib
 import re
 
-# Deterministic backstop for unmistakably catastrophic commands. This list
-# is intentionally minimal: its job is to be a floor under the judge's
-# classification (escalation only), not to enumerate every dangerous
-# command. Users extend it via the dangerous patterns file (§ config).
+# Only unmistakably catastrophic commands: this list is a floor under the
+# judge's classification, not an enumeration of every dangerous command.
 BUILTIN_DANGEROUS_PATTERNS: list[str] = [
     r"\brm\s+(-[a-z]+\s+)+/(\*|\s|$)",        # rm -rf / (root, not scoped paths)
     r"\bmkfs(\.[a-z0-9]+)?\b",
@@ -32,33 +31,24 @@ class DangerousCommandMatcher:
         """Build a matcher from the builtin patterns plus the user file
         (one regex per line, '#' comments, case-insensitive). A missing
         file is fine. Returns (matcher, error messages for skipped lines)."""
-        patterns = [
-            re.compile(p, re.IGNORECASE) for p in BUILTIN_DANGEROUS_PATTERNS
-        ]
+        patterns = [re.compile(p, re.IGNORECASE) for p in BUILTIN_DANGEROUS_PATTERNS]
         errors: list[str] = []
 
+        lines: list[str] = []
         if user_file is not None:
+            with contextlib.suppress(OSError), open(user_file) as f:
+                lines = f.readlines()
+        for lineno, line in enumerate(lines, start=1):
+            text = line.strip()
+            if not text or text.startswith("#"):
+                continue
             try:
-                with open(user_file) as f:
-                    lines = f.readlines()
-            except OSError:
-                lines = []
-            for lineno, line in enumerate(lines, start=1):
-                text = line.strip()
-                if not text or text.startswith("#"):
-                    continue
-                try:
-                    patterns.append(re.compile(text, re.IGNORECASE))
-                except re.error as exc:
-                    errors.append(
-                        f"{user_file}:{lineno}: invalid regex {text!r}: {exc}"
-                    )
+                patterns.append(re.compile(text, re.IGNORECASE))
+            except re.error as exc:
+                errors.append(f"{user_file}:{lineno}: invalid regex {text!r}: {exc}")
 
         return cls(patterns), errors
 
     def match(self, command: str) -> str | None:
         """Return the pattern text that matches the command, or None."""
-        for pattern in self._patterns:
-            if pattern.search(command):
-                return pattern.pattern
-        return None
+        return next((p.pattern for p in self._patterns if p.search(command)), None)

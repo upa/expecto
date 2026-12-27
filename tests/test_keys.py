@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from expecto.keys import parse_key_units, parse_keys
+from expecto.keys import parse_key_units
+
+
+def parse_keys(spec: str) -> bytes:
+    return b"".join(parse_key_units(spec))
 
 
 class TestPlainText:
@@ -136,10 +140,6 @@ class TestKeyUnits:
 
     def test_empty(self) -> None:
         assert parse_key_units("") == []
-
-    def test_joined_units_equal_parse_keys(self) -> None:
-        spec = "dd:w<CR><C-c>é"
-        assert b"".join(parse_key_units(spec)) == parse_keys(spec)
 
     def test_errors_propagate(self) -> None:
         with pytest.raises(ValueError, match="unclosed '<'"):

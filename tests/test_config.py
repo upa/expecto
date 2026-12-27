@@ -10,12 +10,7 @@ from expecto.config import (
     DEFAULT_MODEL,
     ConfigError,
     ExpectoConfig,
-    config_dir,
-    default_agents_md_file,
-    default_config_file,
-    default_dangerous_patterns_file,
-    default_env_file,
-    default_skills_dir,
+    config_path,
     parse_hotkey,
 )
 from expecto.style import Colors
@@ -44,19 +39,12 @@ class TestConfigDir:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
     ) -> None:
         monkeypatch.setenv("HOME", str(tmp_path))
-        assert config_dir() == str(tmp_path / ".expecto")
-        assert default_config_file() == str(tmp_path / ".expecto" / "config.toml")
+        assert config_path("config.toml") == str(tmp_path / ".expecto" / "config.toml")
 
-    def test_override_is_used_for_every_default_path(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-    ) -> None:
+    def test_override(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.setenv("HOME", str(tmp_path))
-        assert config_dir("~/elsewhere") == str(tmp_path / "elsewhere")
-        assert default_config_file("/conf") == "/conf/config.toml"
-        assert default_env_file("/conf") == "/conf/.env"
-        assert default_agents_md_file("/conf") == "/conf/AGENTS.md"
-        assert default_skills_dir("/conf") == "/conf/skills"
-        assert default_dangerous_patterns_file("/conf") == "/conf/dangerous_patterns.txt"
+        assert config_path("skills", "~/elsewhere") == str(tmp_path / "elsewhere/skills")
+        assert config_path(".env", "/conf") == "/conf/.env"
 
     def test_config_dir_feeds_the_loaded_defaults(self, tmp_path: Path) -> None:
         config, warnings = ExpectoConfig.load(config_dir=str(tmp_path))
@@ -92,9 +80,9 @@ class TestDefaults:
         assert config.settle_timeout_ms == 30000
         assert config.log_file is None
         assert config.raw_io_log_file is None
-        assert config.dangerous_patterns_file == default_dangerous_patterns_file()
-        assert config.agents_md_file == default_agents_md_file()
-        assert config.skills_dir == default_skills_dir()
+        assert config.dangerous_patterns_file == config_path("dangerous_patterns.txt")
+        assert config.agents_md_file == config_path("AGENTS.md")
+        assert config.skills_dir == config_path("skills")
         assert config.model_context_window is None
         assert config.compact_thresh_percent == 75
         assert config.tool_output_max_percent == 4
@@ -108,9 +96,9 @@ class TestDefaults:
         assert config.openai_api_key == "sk-test"
 
     def test_default_config_path_is_read(self, isolated_home: Path) -> None:
-        config_path = isolated_home / ".expecto" / "config.toml"
-        config_path.parent.mkdir(parents=True)
-        config_path.write_text('[llm]\nmodel = "my-model"\n')
+        path = isolated_home / ".expecto" / "config.toml"
+        path.parent.mkdir(parents=True)
+        path.write_text('[llm]\nmodel = "my-model"\n')
         config, warnings = ExpectoConfig.load()
         assert warnings == []
         assert config.model == "my-model"

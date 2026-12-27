@@ -29,7 +29,6 @@ from expecto.mcp_client import (
     MCPSkillError,
     MCPSkillMismatchError,
     MCPTool,
-    qualified_tool_name,
 )
 from tests.mcp_inprocess import InProcessManager, SkillServer, skill_md
 
@@ -93,7 +92,8 @@ def _server_listing(listed: list[SkillEntry], served: list[SkillEntry]) -> MCPSe
 
 class TestQualifiedToolName:
     def test_namespaces_by_server(self) -> None:
-        assert qualified_tool_name("SERVER1", "search") == "mcp__SERVER1__search"
+        tool = MCPTool("SERVER1", "search", "", {})
+        assert tool.qualified_name == "mcp__SERVER1__search"
 
 
 class TestConnect:
@@ -241,7 +241,7 @@ class TestToolDefs:
 
     async def test_tool_without_description_still_gets_one(self) -> None:
         manager = MCPManager()
-        manager.tools.append(MCPTool("A", "run", "mcp__A__run", "", {}))
+        manager.tools.append(MCPTool("A", "run", "", {}))
         assert manager.tool_defs()[0]["function"]["description"]
 
 

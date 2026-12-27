@@ -6,19 +6,19 @@ import math
 import os
 import unicodedata
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 from expecto.fdio import write_all
-from expecto.judge import RISK_LEVELS, CommandReview, JudgeError, stricter
+from expecto.judge import RISK_LEVELS, JudgeError, stricter
 from expecto.query_ui import display_width
 from expecto.style import (
     Mark,
     is_hidden,
-    mark_sgr,
     one_line,
     sgr,
     show,
     spinner,
+    terminal_size,
 )
 
 if TYPE_CHECKING:
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from expecto.config import ConfirmLevel
     from expecto.dangerous import DangerousCommandMatcher
     from expecto.io_relay import IORelay
-    from expecto.judge import RiskLevel
+    from expecto.judge import Judge, RiskLevel
     from expecto.mcp_client import MCPSkill
     from expecto.screen_buffer import ScreenBuffer
 
@@ -122,11 +122,11 @@ def _marked(mark: Mark, text: str) -> _Line:
     return _Line(f"{mark} {text}", mark)
 
 
-def _colored(lines: list[_Line]) -> str:
-    return "\r\n".join(
-        (sgr() if line.mark is None else mark_sgr(line.mark)) + line.text
-        for line in lines
-    ) + "\x1b[0m"
+def _write_lines(fd: int, lines: list[_Line], control: str = "") -> None:
+    text = "\r\n".join(
+        (sgr() if line.mark is None else line.mark.sgr) + line.text for line in lines
+    )
+    write_all(fd, f"{control}{text}\x1b[0m".encode())
 
 
 def _skill_lines(text: str) -> list[_Line]:
@@ -158,35 +158,23 @@ class _CommandPreview:
 
     def fits(self, footer: list[_Line]) -> bool:
         """Whether the whole command and this footer show at once."""
-        screen_rows, cols = self._screen_size()
+        screen_rows, cols = terminal_size(self._stdout_fd)
         return sum(_rows(line.text, cols) for line in self._lines + footer) <= screen_rows
 
     def draw(self, footer: list[_Line]) -> None:
-        self._write("\r\n", self._lines + footer)
+        _write_lines(self._stdout_fd, self._lines + footer, control="\r\n")
         self._last_line = footer[-1].text
 
     def replace_last_line(self, line: str) -> None:
-        up = _rows(self._last_line, self._screen_size()[1]) - 1
-        self._write("\r" + (f"\x1b[{up}A" if up else "") + "\x1b[J", [_Line(line)])
+        up = _rows(self._last_line, terminal_size(self._stdout_fd)[1]) - 1
+        control = "\r" + (f"\x1b[{up}A" if up else "") + "\x1b[J"
+        _write_lines(self._stdout_fd, [_Line(line)], control)
         self._last_line = line
-
-    def echo_answer(self, answer: str) -> None:
-        self._write("", [_Line(answer)])
 
     def end_line(self) -> None:
         """Move to a new line, if the command has been drawn."""
         if self._last_line:
             write_all(self._stdout_fd, b"\r\n")
-
-    def _screen_size(self) -> tuple[int, int]:
-        try:
-            size = os.get_terminal_size(self._stdout_fd)
-        except OSError:
-            return 24, 80
-        return size.lines or 24, size.columns or 80
-
-    def _write(self, control: str, lines: list[_Line]) -> None:
-        write_all(self._stdout_fd, f"{control}{_colored(lines)}".encode())
 
 
 class Decision(enum.Enum):
@@ -195,23 +183,13 @@ class Decision(enum.Enum):
     DECLINE = "decline"
 
 
-class CommandReviewer(Protocol):
-    """The judge, as seen by the Safeguard."""
-
-    async def review(self, command: str, terminal_line: str) -> CommandReview: ...
-
-
 class Safeguard:
     """Decides whether a reviewed command may be typed (docs/Safeguard.md)
-    and whether a skill from an MCP server may be loaded (docs/Skills.md §3).
-
-    A command that is not read-only is shown on the terminal and stays
-    there. The child's output is held back until the decision,
-    so nothing disturbs the countdown."""
+    and whether a skill from an MCP server may be loaded (docs/Skills.md §3)."""
 
     def __init__(
         self,
-        judge: CommandReviewer,
+        judge: Judge,
         screen_buffer: ScreenBuffer,
         relay: IORelay,
         stdout_fd: int,
@@ -235,17 +213,15 @@ class Safeguard:
         """Decide whether to type the command. Ctrl-C arrives as
         cancellation."""
         preview = _CommandPreview(self._stdout_fd, command)
-        self._relay.pause_pty()
-        try:
-            decision = await self._decide(command, preview)
+        with self._relay.pty_held():
+            try:
+                decision = await self._decide(command, preview)
+            except asyncio.CancelledError:
+                preview.end_line()
+                raise
             if decision is Decision.DECLINE:
                 preview.end_line()
             return decision
-        except asyncio.CancelledError:
-            preview.end_line()
-            raise
-        finally:
-            self._relay.resume_pty()
 
     async def _decide(self, command: str, preview: _CommandPreview) -> Decision:
         level = self._confirm_level
@@ -261,11 +237,7 @@ class Safeguard:
                 )
         except JudgeError as exc:
             cause = one_line(str(exc), _ERROR_MAX_CHARS)
-            notes = [
-                _marked(
-                    Mark.PROBLEM, f"Error: Failed to assess the risk level ({cause})",
-                ),
-            ]
+            problem = f"Error: Failed to assess the risk level ({cause})"
             needs_yes = True
         else:
             risk: RiskLevel = stricter(
@@ -274,15 +246,12 @@ class Safeguard:
             if risk == "readonly":
                 return Decision.RUN_UNSHOWN
             reason = one_line(review.reason, _REASON_MAX_CHARS)
-            notes = [
-                _marked(
-                    Mark.PROBLEM, f"Risk: {risk}" + (f" - {reason}" if reason else ""),
-                ),
-            ]
+            problem = f"Risk: {risk}" + (f" - {reason}" if reason else "")
             needs_yes = RISK_LEVELS.index(risk) >= RISK_LEVELS.index(level)
             if needs_yes and risk == "unknown" and "\n" not in command:
                 storable = command
                 needs_yes = not self._approvals.allows(command)
+        notes = [_marked(Mark.PROBLEM, problem)]
         if matched is not None:
             pattern = one_line(matched, _REASON_MAX_CHARS)
             notes.append(_marked(Mark.PROBLEM, f"Matched dangerous pattern: {pattern}"))
@@ -322,7 +291,7 @@ class Safeguard:
             answer = await self._next_answer(answers, enter=b"n")
         if answer is None:
             return Decision.RUN
-        preview.echo_answer(answer.decode())
+        _write_lines(self._stdout_fd, [_Line(answer.decode())])
         if storable is not None and answer in (b"s", b"a"):
             self._store_approval(storable, permanently=answer == b"a")
         return Decision.DECLINE if answer == b"n" else Decision.RUN
@@ -384,36 +353,30 @@ class Safeguard:
         if allowed is not None:
             lines.append(_marked(Mark.PROBLEM, "It has changed since you allowed it"))
         question = "Load? [y/N/v] (v: view the whole skill) "
-        answers = (b"y", b"n", b"v")
-        self._relay.pause_pty()
-        try:
-            self._write_lines([*lines, _Line(""), _Line(question)])
-            await asyncio.sleep(KEY_GUARD_S)
-            answer = await self._next_answer(answers, enter=b"n")
-            if answer == b"v":
-                self._write_lines([_Line("v"), _Line("")])
-                async with spinner(self._stdout_fd):
-                    text = await read()
-                self._write_lines(_skill_lines(text))
-                if skill.files:
-                    show(
-                        self._stdout_fd, Mark.NOTICE, _other_files(skill.files),
-                        start="\r\n\r\n",
-                    )
-                self._write_lines([_Line(""), _Line(""), _Line("Load? [y/N] ")])
+        fd = self._stdout_fd
+        with self._relay.pty_held():
+            try:
+                _write_lines(fd, [*lines, _Line(""), _Line(question)])
                 await asyncio.sleep(KEY_GUARD_S)
-                answer = await self._next_answer((b"y", b"n"), enter=b"n")
-            self._write_lines([_Line(answer.decode())])
-        finally:
-            write_all(self._stdout_fd, b"\r\n")
-            self._relay.resume_pty()
+                answer = await self._next_answer((b"y", b"n", b"v"), enter=b"n")
+                if answer == b"v":
+                    _write_lines(fd, [_Line("v"), _Line("")])
+                    async with spinner(fd):
+                        text = await read()
+                    _write_lines(fd, _skill_lines(text))
+                    if skill.files:
+                        files = _other_files(skill.files)
+                        show(fd, Mark.NOTICE, files, start="\r\n\r\n")
+                    _write_lines(fd, [_Line(""), _Line(""), _Line("Load? [y/N] ")])
+                    await asyncio.sleep(KEY_GUARD_S)
+                    answer = await self._next_answer((b"y", b"n"), enter=b"n")
+                _write_lines(fd, [_Line(answer.decode())])
+            finally:
+                write_all(fd, b"\r\n")
         if answer == b"n":
             return False
         self._allowed_skills[key] = skill.content
         return True
-
-    def _write_lines(self, lines: list[_Line]) -> None:
-        write_all(self._stdout_fd, _colored(lines).encode())
 
     def _store_approval(self, command: str, permanently: bool) -> None:
         if not permanently:

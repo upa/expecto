@@ -44,7 +44,7 @@ class TestQueryModeUI:
         return data.decode("utf-8", errors="replace")
 
     def test_show_prompt(self) -> None:
-        ui = QueryModeUI(self.slave_fd)
+        ui = QueryModeUI(self.slave_fd, get_cursor_col=lambda: 0)
         ui.show()
         output = self._read_output()
         assert "? " in output
@@ -52,7 +52,7 @@ class TestQueryModeUI:
     def test_prompt_uses_query_color(self) -> None:
         set_colors(Colors(query="33"))
         try:
-            ui = QueryModeUI(self.slave_fd)
+            ui = QueryModeUI(self.slave_fd, get_cursor_col=lambda: 0)
             ui.show()
             ui.update("ls", 2)
             output = self._read_output()
@@ -62,7 +62,7 @@ class TestQueryModeUI:
         assert "\x1b[33mls\x1b[0m" in output
 
     def test_update_appends_incrementally(self) -> None:
-        ui = QueryModeUI(self.slave_fd)
+        ui = QueryModeUI(self.slave_fd, get_cursor_col=lambda: 0)
         ui.show()
         self._read_output()
 
@@ -75,7 +75,7 @@ class TestQueryModeUI:
         assert "s" in output2
 
     def test_update_backspace_redraws(self) -> None:
-        ui = QueryModeUI(self.slave_fd)
+        ui = QueryModeUI(self.slave_fd, get_cursor_col=lambda: 0)
         ui.show()
         self._read_output()
         ui.update("abc", 3)
@@ -87,7 +87,7 @@ class TestQueryModeUI:
         assert "ab" in output
 
     def test_hide_clears_with_relative_movement(self) -> None:
-        ui = QueryModeUI(self.slave_fd)
+        ui = QueryModeUI(self.slave_fd, get_cursor_col=lambda: 0)
         ui.show()
         self._read_output()
         ui.update("test", 4)
@@ -99,19 +99,19 @@ class TestQueryModeUI:
         assert "\x1b[J" in output
 
     def test_hide_when_not_visible_is_noop(self) -> None:
-        ui = QueryModeUI(self.slave_fd)
+        ui = QueryModeUI(self.slave_fd, get_cursor_col=lambda: 0)
         ui.hide()
         output = self._read_output()
         assert output == ""
 
     def test_update_when_not_visible_is_noop(self) -> None:
-        ui = QueryModeUI(self.slave_fd)
+        ui = QueryModeUI(self.slave_fd, get_cursor_col=lambda: 0)
         ui.update("text", 4)
         output = self._read_output()
         assert output == ""
 
     def test_finalize_keeps_text_and_prevents_update(self) -> None:
-        ui = QueryModeUI(self.slave_fd)
+        ui = QueryModeUI(self.slave_fd, get_cursor_col=lambda: 0)
         ui.show()
         self._read_output()
         ui.update("hello", 5)

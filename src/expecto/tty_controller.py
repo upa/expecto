@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import atexit
-import fcntl
 import os
-import struct
 import sys
 import termios
 import tty
@@ -28,12 +26,4 @@ class TTYController:
             self._original_termios = None
 
     def get_window_size(self) -> tuple[int, int]:
-        if not self._is_tty:
-            return 24, 80
-        buf = fcntl.ioctl(self._fd, termios.TIOCGWINSZ, b"\x00" * 8)
-        rows, cols = struct.unpack("HHHH", buf)[:2]
-        return rows, cols
-
-    def set_pty_window_size(self, pty_fd: int, rows: int, cols: int) -> None:
-        winsize = struct.pack("HHHH", rows, cols, 0, 0)
-        fcntl.ioctl(pty_fd, termios.TIOCSWINSZ, winsize)
+        return termios.tcgetwinsize(self._fd) if self._is_tty else (24, 80)

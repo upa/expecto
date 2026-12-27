@@ -24,8 +24,9 @@ from expecto.executor import (
 )
 from expecto.input_router import InputRouter
 from expecto.io_relay import IORelay
-from expecto.judge import CommandReview, RiskLevel
+from expecto.judge import CommandReview, Judge, RiskLevel
 from expecto.llm_client import (
+    LLMClient,
     LoadSkillParams,
     MCPToolParams,
     ParsedToolCall,
@@ -127,10 +128,9 @@ class FakeMCP(MCPManager):
         return self._output
 
 
-class FakeJudge:
-    """Implements the CommandReviewer and ReviewEvents protocols: answers
-    every review with the next of the given risks (the last one repeats)
-    and records the events."""
+class FakeJudge(Judge):
+    """Answers every review with the next of the given risks (the last one
+    repeats) and records the events."""
 
     def __init__(self, *risks: RiskLevel, delay: float = 0.0) -> None:
         self._risks: list[RiskLevel] = list(risks) or ["readonly"]
@@ -163,10 +163,8 @@ class FakeJudge:
         self.events.append(f"load_skill {name}")
 
 
-class FakeLLMClient:
-    """Implements the LLMStepper protocol: serves canned StepResults and
-    records queries and tool outputs like the real conversation-owning
-    client."""
+class FakeLLMClient(LLMClient):
+    """Serves canned StepResults and records queries and tool outputs."""
 
     def __init__(self, results: list[StepResult] | None = None) -> None:
         self._results = results or []
@@ -406,7 +404,7 @@ async def make_harness(
             settle_timeout_ms=settle_timeout_ms,
             new_output_max_chars=new_output_max_chars,
             mcp=mcp,
-            skills=skills,
+            skills=skills or [],
             type_interval_ms=type_interval_ms,
             tool_output_max_chars=tool_output_max_chars,
         )

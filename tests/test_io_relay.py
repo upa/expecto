@@ -11,6 +11,7 @@ import pytest
 from expecto.input_router import InputRouter, State
 from expecto.io_relay import IORelay
 from expecto.screen_buffer import ScreenBuffer
+from expecto.settle import wait_settle
 
 HOTKEY = bytes([0x1F])
 ENTER = bytes([0x0D])
@@ -63,7 +64,14 @@ async def make_session() -> AsyncIterator[MakeSession]:
         os.set_blocking(stdout_r, False)
         fds_to_close.extend([stdin_r, stdin_w, stdout_r, stdout_w])
 
-        relay = IORelay(input_router=input_router, screen_buffer=screen_buffer)
+        router = input_router or InputRouter(
+            write_to_pty=lambda d: None,
+            on_query_submit=lambda q: None,
+            on_query_cancel=lambda: None,
+        )
+        relay = IORelay(
+            input_router=router, screen_buffer=screen_buffer or ScreenBuffer(),
+        )
         run_task = asyncio.create_task(
             relay.run(expecto_sock.fileno(), stdin_fd=stdin_r, stdout_fd=stdout_w),
         )
@@ -125,15 +133,22 @@ class TestRelayPump:
         session.child_sock.close()
         await asyncio.wait_for(session.run_task, timeout=2)
 
-    async def test_pause_and_resume_pty(self, make_session: MakeSession) -> None:
+    async def test_pty_output_is_held(self, make_session: MakeSession) -> None:
         session = await make_session()
-        session.relay.pause_pty()
-        session.child_writes(b"while paused")
+        with session.relay.pty_held():
+            session.child_writes(b"while held")
+            await _settle_pump()
+            assert session.screen_output() == b""
+        await _settle_pump()
+        assert b"while held" in session.screen_output()
+
+    async def test_pty_held_until_after_the_end(self, make_session: MakeSession) -> None:
+        session = await make_session()
+        with session.relay.pty_held():
+            session.child_writes(b"while held")
+            session.relay.stop()
         await _settle_pump()
         assert session.screen_output() == b""
-        session.relay.resume_pty()
-        await _settle_pump()
-        assert b"while paused" in session.screen_output()
 
     async def test_sgr_reset_inserted_after_first_newline(self, make_session: MakeSession) -> None:
         session = await make_session()
@@ -154,7 +169,9 @@ class TestRelayPump:
     async def test_wait_settle_settles_after_output_stops(self, make_session: MakeSession) -> None:
         session = await make_session()
         session.child_writes(b"some output")
-        result = await session.relay.wait_settle(settle_ms=30, settle_timeout_ms=5000)
+        result = await wait_settle(
+            session.relay.output_seen, settle_ms=30, settle_timeout_ms=5000,
+        )
         assert result.name == "SETTLED"
 
 

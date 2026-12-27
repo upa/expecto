@@ -3,6 +3,8 @@ import asyncio
 import os
 import signal
 import sys
+import termios
+from typing import NoReturn
 
 from dotenv import load_dotenv
 
@@ -10,7 +12,7 @@ from expecto.config import (
     CONFIRM_LEVELS,
     ConfigError,
     ExpectoConfig,
-    default_env_file,
+    config_path,
 )
 from expecto.dangerous import DangerousCommandMatcher
 from expecto.executor import Executor
@@ -39,100 +41,66 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         prog="expecto",
         description="Transparent TTY wrapper with LLM-powered command assistance",
     )
-    parser.add_argument(
-        "--shell",
-        default=None,
-        help="Child process command (default: $SHELL)",
-    )
+    parser.add_argument("--shell", help="Child process command (default: $SHELL)")
     parser.add_argument(
         "--config-dir",
-        default=None,
         help="Directory holding config.toml, .env, AGENTS.md and "
         "dangerous_patterns.txt (default: ~/.expecto)",
     )
     parser.add_argument(
-        "-c",
-        "--config",
-        default=None,
+        "-c", "--config",
         help="Config file path (default: <config-dir>/config.toml)",
     )
     parser.add_argument(
-        "-e",
-        "--env",
-        default=None,
-        help="Env file to load (default: <config-dir>/.env)",
+        "-e", "--env", help="Env file to load (default: <config-dir>/.env)",
     )
     parser.add_argument(
-        "-m",
-        "--model",
-        default=None,
-        help="Model to use (default: the config file's model)",
+        "-m", "--model", help="Model to use (default: the config file's model)",
     )
     parser.add_argument(
-        "-u",
-        "--base-url",
-        default=None,
+        "-u", "--base-url",
         help="OpenAI API endpoint URL (default: the config file's base_url, "
         "or the SDK default)",
     )
     parser.add_argument(
-        "--raw-io-log-file",
-        default=None,
-        help="Raw I/O log output path (for debugging)",
+        "--raw-io-log-file", help="Raw I/O log output path (for debugging)",
     )
     parser.add_argument(
-        "-l",
-        "--log-file",
-        default=None,
+        "-l", "--log-file",
         help="Log file for queries and LLM requests/responses (JSONL format)",
     )
     parser.add_argument(
-        "--scrollback-lines",
-        type=int,
-        default=None,
+        "--scrollback-lines", type=int,
         help="Scrollback buffer capacity in lines (default: 5000)",
     )
     parser.add_argument(
-        "--confirm-level",
-        choices=CONFIRM_LEVELS,
-        default=None,
+        "--confirm-level", choices=CONFIRM_LEVELS,
         help="Lowest risk level at which commands need the user's approval; "
         "never turns off the review of commands (default: unknown)",
     )
     parser.add_argument(
-        "-a",
-        "--agents-md",
-        default=None,
+        "-a", "--agents-md",
         help="AGENTS.md with user instructions for the system prompt "
         "(default: <config-dir>/AGENTS.md)",
     )
     parser.add_argument(
         "--dangerous-patterns-file",
-        default=None,
         help="File with additional dangerous command regex patterns "
         "(default: <config-dir>/dangerous_patterns.txt)",
     )
-    parser.add_argument(
-        "command",
-        nargs="*",
-        help="Command to run (after --)",
-    )
+    parser.add_argument("command", nargs="*", help="Command to run (after --)")
     return parser.parse_args(argv)
 
 
 def load_env(env_file: str | None = None, config_dir: str | None = None) -> None:
     """Load the env file given with --env, or <config-dir>/.env when it
     exists. Existing environment variables always take precedence over file
-    values.
-
-    An explicitly given env_file that does not exist raises
-    FileNotFoundError; the default path is optional."""
-    if env_file is not None:
-        if not os.path.exists(env_file):
-            raise FileNotFoundError(env_file)
-        load_dotenv(env_file)
-        return
-    load_dotenv(default_env_file(config_dir))
+    values. Raises FileNotFoundError for a missing env_file."""
+    if env_file is None:
+        env_file = config_path(".env", config_dir)
+    elif not os.path.exists(env_file):
+        raise FileNotFoundError(env_file)
+    load_dotenv(env_file)
 
 
 def status(message: str, mark: Mark = Mark.NOTICE) -> None:
@@ -150,9 +118,10 @@ def warn(message: str) -> None:
     status(f"warning: {message}", Mark.PROBLEM)
 
 
-def fail(message: str) -> None:
-    """Report a startup problem. The caller exits."""
+def fail(message: str) -> NoReturn:
+    """Report a startup problem and exit."""
     status(f"error: {message}", Mark.PROBLEM)
+    sys.exit(1)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -161,28 +130,23 @@ def main(argv: list[str] | None = None) -> None:
             "already inside an expecto session; "
             "nested sessions are not supported",
         )
-        sys.exit(1)
 
     args = parse_args(argv)
 
     if args.config_dir is not None and not os.path.isdir(args.config_dir):
         fail(f"config directory not found: {args.config_dir}")
-        sys.exit(1)
 
     try:
         load_env(args.env, args.config_dir)
     except FileNotFoundError:
         fail(f"env file not found: {args.env}")
-        sys.exit(1)
 
     try:
         config, config_warnings = ExpectoConfig.load(args.config, args.config_dir)
     except FileNotFoundError:
         fail(f"config file not found: {args.config}")
-        sys.exit(1)
     except ConfigError as exc:
         fail(str(exc))
-        sys.exit(1)
     set_colors(config.colors)
     for warning in config_warnings:
         warn(warning)
@@ -190,40 +154,29 @@ def main(argv: list[str] | None = None) -> None:
     if not config.openai_api_key:
         fail(
             "OPENAI_API_KEY is not set. Set it in the environment or in "
-            f"{default_env_file(args.config_dir)}",
+            f"{config_path('.env', args.config_dir)}",
         )
-        sys.exit(1)
 
-    if args.model is not None:
-        config.model = args.model
-    if args.base_url is not None:
-        config.openai_base_url = args.base_url
-    if args.raw_io_log_file:
-        config.raw_io_log_file = args.raw_io_log_file
-    if args.log_file:
-        config.log_file = args.log_file
-    if args.scrollback_lines is not None:
-        config.scrollback_lines = args.scrollback_lines
-    if args.confirm_level is not None:
-        config.confirm_level = args.confirm_level
-    if args.dangerous_patterns_file is not None:
-        if not os.path.exists(args.dangerous_patterns_file):
-            fail(f"dangerous patterns file not found: {args.dangerous_patterns_file}")
-            sys.exit(1)
-        config.dangerous_patterns_file = args.dangerous_patterns_file
-    if args.agents_md is not None:
-        if not os.path.exists(args.agents_md):
-            fail(f"AGENTS.md not found: {args.agents_md}")
-            sys.exit(1)
-        config.agents_md_file = args.agents_md
+    for path, label in (
+        (args.dangerous_patterns_file, "dangerous patterns file"),
+        (args.agents_md, "AGENTS.md"),
+    ):
+        if path is not None and not os.path.exists(path):
+            fail(f"{label} not found: {path}")
+    for attribute, value in (
+        ("model", args.model),
+        ("openai_base_url", args.base_url),
+        ("raw_io_log_file", args.raw_io_log_file or None),
+        ("log_file", args.log_file or None),
+        ("scrollback_lines", args.scrollback_lines),
+        ("confirm_level", args.confirm_level),
+        ("dangerous_patterns_file", args.dangerous_patterns_file),
+        ("agents_md_file", args.agents_md),
+    ):
+        if value is not None:
+            setattr(config, attribute, value)
 
-    command: str | list[str]
-    if args.command:
-        command = args.command
-    elif args.shell:
-        command = args.shell
-    else:
-        command = config.shell
+    command: str | list[str] = args.command or args.shell or config.shell
 
     tty_ctrl = TTYController()
     pty_mgr = PTYManager()
@@ -231,9 +184,7 @@ def main(argv: list[str] | None = None) -> None:
     stdin_fd = sys.stdin.fileno()
     stdout_fd = sys.stdout.fileno()
 
-    screen_buffer = ScreenBuffer(
-        scrollback_lines=config.scrollback_lines,
-    )
+    screen_buffer = ScreenBuffer(scrollback_lines=config.scrollback_lines)
     query_ui = QueryModeUI(stdout_fd, get_cursor_col=screen_buffer.get_cursor_col)
 
     skills, skill_warnings = load_skills(config.skills_dir)
@@ -247,7 +198,7 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     judge = Judge(config, llm_client.api_client)
-    llm_client.set_on_compact(judge.reset)
+    llm_client.on_compact = judge.reset
 
     dangerous_matcher, pattern_errors = DangerousCommandMatcher.load(
         config.dangerous_patterns_file or None,
@@ -346,16 +297,14 @@ def main(argv: list[str] | None = None) -> None:
         pty_mgr.spawn(command)
         assert pty_mgr.master_fd is not None
         master_fd = pty_mgr.master_fd
-        rows, cols = tty_ctrl.get_window_size()
-        tty_ctrl.set_pty_window_size(master_fd, rows, cols)
-        screen_buffer.resize(rows, cols)
 
-        def on_sigwinch() -> None:
+        def apply_window_size() -> None:
             rows, cols = tty_ctrl.get_window_size()
-            tty_ctrl.set_pty_window_size(master_fd, rows, cols)
+            termios.tcsetwinsize(master_fd, (rows, cols))
             screen_buffer.resize(rows, cols)
 
-        loop.add_signal_handler(signal.SIGWINCH, on_sigwinch)
+        apply_window_size()
+        loop.add_signal_handler(signal.SIGWINCH, apply_window_size)
         try:
             await relay.run(master_fd, stdin_fd=stdin_fd, stdout_fd=stdout_fd)
         finally:
