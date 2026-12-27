@@ -35,35 +35,45 @@ After typing, expecto has to decide when to give the output to the agent. A term
 - **The row of the cursor.** A prompt or a question leaves text on the row where the cursor waits. A command that is still working usually leaves this row empty.
 - **Reports of the shell.** Current versions of bash, zsh, and fish turn on a terminal mode called bracketed paste while they read a command line, and turn it off before they run the command. The mode exists for another purpose, handling pasted text, but it shows expecto what the shell is doing. The report is part of the output, so it also arrives from a remote shell over `ssh`.
 
-From the last sign, expecto knows one of three states of the shell:
+From these reports, expecto keeps the state of the shell:
 
-- **reading**: the shell is reading a command line.
-- **running**: the shell is running a command.
-- **unknown**: the shell has reported nothing yet, or nothing since expecto last typed at its command line. Network devices and old shells report nothing.
+| state | meaning | set when |
+|:--|:--|:--|
+| `INIT` | The shell has reported nothing since the last input. | the session starts; expecto types a command; expecto types keys while the state is `READY` |
+| `READY` | The shell is reading a command line. | the shell turns bracketed paste on (`ESC [ ? 2004 h`) |
+| `RUNNING` | The shell is running a command. | the shell turns bracketed paste off (`ESC [ ? 2004 l`) |
+
+Network devices and old shells report nothing, so the state stays `INIT` after expecto has typed a command there.
+
+Waiting ends with one of three results:
+
+| result | meaning |
+|:--|:--|
+| `FINISHED` | The command has finished. |
+| `SETTLED` | There is no more output, but expecto cannot tell whether the command has finished. |
+| `UNFINISHED` | The command has not finished. expecto adds a note about this to the output for the agent. |
 
 Each time the output falls silent, expecto checks the following conditions in this order:
 
-| condition | what expecto concludes |
+| condition | result |
 |:--|:--|
-| A full-screen program is shown. | The output is complete as far as expecto can tell. |
-| The shell is reading. | The command has finished. |
-| The row of the cursor has text, and the shell is running a command. | The command has not finished. It is probably asking for input. |
-| The row of the cursor has text, and the state is unknown. | The output is complete as far as expecto can tell. |
-| The row of the cursor is empty. | None yet. expecto keeps waiting. |
+| A full-screen program is shown. | `SETTLED` |
+| The state is `READY`. | `FINISHED` |
+| The row of the cursor has text, and the state is `RUNNING`. | `UNFINISHED`: the command is probably asking for input. |
+| The row of the cursor has text, and the state is `INIT`. | `SETTLED` |
+| The row of the cursor is empty. | none; expecto keeps waiting |
 
-expecto adds a note to the output only if the command has not finished.
+The full-screen program comes first because editors use bracketed paste too, and would set the state to `READY`.
 
-The full-screen program comes first because editors use bracketed paste too, and would look like a shell that is reading.
+expecto stops waiting after `settle_timeout_ms`, and the result is `UNFINISHED`. Reaching this limit is normal and not an error, because builds and downloads take a long time. The agent then decides whether to call `wait`, answer a question, or interrupt the command.
 
-expecto stops waiting after `settle_timeout_ms` and tells the agent that the command has not finished. Reaching this limit is normal and not an error, because builds and downloads take a long time. The agent then decides whether to call `wait`, answer a question, or interrupt the command.
-
-`wait` types nothing, so the text on the row of the cursor may be old and say nothing about the command. Until there is new output, `wait` ends early only if the shell is reading. Otherwise `wait` would return at once, again and again, for a program that has paused in the middle of a line.
+`wait` types nothing, so the text on the row of the cursor may be old and say nothing about the command. Until there is new output, `wait` ends early only if the state is `READY`. Otherwise `wait` would return at once, again and again, for a program that has paused in the middle of a line.
 
 expecto can be wrong in these cases:
 
-- The state is unknown, and a command pauses in the middle of a line. Such a command, for example one that shows `Copying... 50%`, looks finished. The agent is told to call `wait` if the output looks incomplete. If the agent types the next command instead, that command goes to the one that is still running.
-- The state is unknown, and the cursor stays on an empty row, for example because a device printed a log message after its prompt. expecto then waits until `settle_timeout_ms`.
-- The user has started `ssh` to a network device by hand. The last report, *running*, came from the local shell and stays in effect until the agent runs its first command. Until then, expecto takes the prompt of the device for a question.
+- The state is `INIT`, and a command pauses in the middle of a line. Such a command, for example one that shows `Copying... 50%`, looks finished. The agent is told to call `wait` if the output looks incomplete. If the agent types the next command instead, that command goes to the one that is still running.
+- The state is `INIT`, and the cursor stays on an empty row, for example because a device printed a log message after its prompt. expecto then waits until `settle_timeout_ms`.
+- The user has started `ssh` to a network device by hand. The local shell has set the state to `RUNNING`, and the state stays so until the agent runs its first command. Until then, expecto takes the prompt of the device for a question.
 
 ## Enter before and after an execution
 
@@ -73,9 +83,9 @@ expecto presses Enter on its own at two moments, both to get a fresh prompt from
 
 **After the execution.** The user should find a fresh prompt below the answer. Sending Enter here is risky, because it could confirm an open question, such as `Proceed with reload? [confirm]` on a router. expecto therefore presses Enter only if a waiting question is unlikely:
 
-- A full-screen program is shown, or the shell is running a command: never.
-- The shell is reading: always.
-- The state is unknown: only if expecto has typed something, the agent has given a final answer, and the user has declined nothing since the last command or rated keys were typed. The agent is unlikely to finish while a question is open. If the user declined, however, the declined command or keys may have been the answer to that question.
+- A full-screen program is shown, or the state of the shell is `RUNNING`: never.
+- The state is `READY`: always.
+- The state is `INIT`: only if expecto has typed something, the agent has given a final answer, and the user has declined nothing since the last command or rated keys were typed. The agent is unlikely to finish while a question is open. If the user declined, however, the declined command or keys may have been the answer to that question.
 
 The command line may contain text left by the user or by `send_keys`. Because Enter would run that text, expecto deletes it first by typing Ctrl-E, a space, and Ctrl-U: bash deletes only text before the cursor and rings the bell if the line is empty.
 
