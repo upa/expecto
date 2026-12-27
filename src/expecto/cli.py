@@ -39,7 +39,8 @@ from expecto.tty_controller import TTYController
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="expecto",
-        description="Transparent TTY wrapper with LLM-powered command assistance",
+        description="A terminal agent that accompanies you: it shares your "
+        "terminal and works anywhere you do, from local shells to remote CLIs.",
     )
     parser.add_argument("--shell", help="Child process command (default: $SHELL)")
     parser.add_argument(

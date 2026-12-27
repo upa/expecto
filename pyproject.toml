@@ -1,7 +1,7 @@
 [project]
 name = "expecto-agent"
 version = "0.1.1"
-description = "Transparent TTY wrapper with LLM-powered command assistance"
+description = "A terminal agent that accompanies you: it shares your terminal and works anywhere you do, from local shells to remote CLIs."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
