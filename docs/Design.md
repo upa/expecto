@@ -146,10 +146,6 @@ Limitations of a single part are listed in its document. These concern the whole
 ## TODO
 
 - Safety: mask secrets, let the user answer a password prompt, offer a read-only session.
-- Execution: limit tokens or cost, detect the end of a command by the marks that some shells print around it (known as OSC 133), improve the instructions to the agent.
-- Conversation: compact by shortening only old tool results.
+- Execution: limit tokens or cost, improve the instructions to the agent.
 - MCP: reconnect a server that dies, pass its stderr through the relay, support resources and prompts, select tools per server.
 - Skills: limit the size of the user's skills, support skills of a project.
-- Command-line flags for the hotkey and for the length of silence that ends a wait.
-- Record sessions or screenshots for verification.
-- Several sessions at the same time.

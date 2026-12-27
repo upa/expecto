@@ -45,6 +45,8 @@ From these reports, expecto keeps the state of the shell:
 
 Network devices and old shells report nothing, so the state stays `INIT` after expecto has typed a command there.
 
+Another set of control sequences, OSC 133, could serve the same purpose. With it, a shell marks the start of its prompt (`ESC ] 133 ; A`), the start of a command (`ESC ] 133 ; C`), and the end of the command with its exit status (`ESC ] 133 ; D ; <status>`). expecto uses bracketed paste instead because fewer shells send OSC 133: recent versions of fish do so by default, but bash and zsh only if the user has configured them to.
+
 Waiting ends with one of three results:
 
 | result | meaning |
