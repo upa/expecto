@@ -186,7 +186,8 @@ class Decision(enum.Enum):
 
 class Safeguard:
     """Decides whether a command or keys may be typed (docs/Safeguard.md)
-    and whether a skill from an MCP server may be loaded (docs/Skills.md §3)."""
+    and whether a skill from an MCP server may be loaded
+    (docs/Extensions.md)."""
 
     def __init__(
         self,

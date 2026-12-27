@@ -44,7 +44,7 @@ class MCPTool:
 
     @property
     def qualified_name(self) -> str:
-        """The name the tool is exposed to the LLM under (docs/MCP.md §3)."""
+        """The name the tool is exposed to the LLM under (docs/Extensions.md)."""
         return f"{TOOL_NAME_PREFIX}__{self.server}__{self.tool}"
 
 
@@ -132,7 +132,7 @@ def _unusable_reason(entry: SkillEntry) -> str | None:
 
 
 class MCPManager:
-    """Client side of the configured MCP servers (docs/MCP.md)."""
+    """Client side of the configured MCP servers (docs/Extensions.md)."""
 
     def __init__(
         self, errlog: TextIO | None = None, connect_timeout_ms: int = 10000,
@@ -244,7 +244,7 @@ class MCPManager:
 
     def tool_defs(self) -> list[ChatCompletionFunctionToolParam]:
         """The discovered tools as Chat Completions function tools, without
-        `strict` (docs/MCP.md §3)."""
+        `strict` (docs/Extensions.md)."""
         return [
             {
                 "type": "function",
@@ -331,7 +331,7 @@ class MCPManager:
         """Close every session and transport (stdio children are stopped).
 
         Must run in the task that opened them: the SDK's transports are
-        anyio cancel scopes (docs/MCP.md §2)."""
+        anyio cancel scopes."""
         self._clients.clear()
         self.tools.clear()
         self.skill_servers.clear()

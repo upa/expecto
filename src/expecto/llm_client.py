@@ -193,7 +193,7 @@ class LoadSkillParams(BaseModel):
 
 
 class MCPToolParams(BaseModel):
-    """A call to a tool provided by an MCP server (docs/MCP.md §4)."""
+    """A call to a tool provided by an MCP server (docs/Extensions.md)."""
 
     name: str  # the qualified mcp__server__tool name
     arguments: dict[str, object]
@@ -438,7 +438,7 @@ class LLMClient:
 
         May not be called once the conversation has started: the tools and
         the system prompt have to be identical on every request
-        (docs/Conversation.md §2)."""
+        (docs/Conversation.md, "Prompt cache")."""
         assert len(self._messages) <= 1, "MCP must be set before the first query"
         self._can_load_skills = bool(self._skills or skill_servers)
         self._tools = [
@@ -565,7 +565,7 @@ class LLMClient:
 
         # Assembled by hand: the SDK's stream helper refuses to parse a call
         # to a tool without strict, such as those of MCP servers
-        # (docs/MCP.md §3).
+        # (docs/Extensions.md).
         stream = await self.api_client.chat.completions.create(**self.request())
         content = ""
         calls: dict[int, ChatCompletionMessageFunctionToolCallParam] = {}

@@ -23,7 +23,7 @@ MCP_SERVER_TYPES: tuple[str, ...] = get_args(MCPServerType)
 
 DEFAULT_MODEL = "gpt-5.4"
 DEFAULT_HOTKEY = 0x1F  # Ctrl-/
-# Assumed when context_window is not set (docs/Config.md §5).
+# Assumed when context_window is not set (docs/Config.md, "Precedence").
 DEFAULT_CONTEXT_WINDOW = 128_000
 # The rough characters-per-token ratio used wherever a token count is
 # estimated from text (no tokenizer is available for an arbitrary backend).
@@ -173,7 +173,7 @@ def _choice(choices: tuple[str, ...]) -> Callable[[str], str]:
 
 @dataclass
 class MCPServerConfig:
-    """One MCP server from a [mcp.<name>] table (see docs/MCP.md)."""
+    """One MCP server from a [mcp.<name>] table (see docs/Extensions.md)."""
 
     name: str
     type: MCPServerType

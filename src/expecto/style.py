@@ -21,7 +21,7 @@ _RGB = re.compile(r"#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})")
 class Colors:
     """The colors of what expecto writes, as SGR parameters, so that it is
     distinguishable at a glance from what the terminal produced
-    (docs/Terminal.md §6)."""
+    (docs/Terminal.md)."""
 
     text: str = "90"  # bright-black, gray on most terminals
     query: str = "34"  # blue
@@ -73,7 +73,7 @@ def sgr(role: str = "text") -> str:
 
 
 class Mark(StrEnum):
-    """What a line of expecto's own begins with (docs/Terminal.md §6)."""
+    """What a line of expecto's own begins with (docs/Terminal.md)."""
 
     ACTION = "▸"  # what the agent is about to do
     NOTICE = "●"  # a notice or a result

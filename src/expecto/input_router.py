@@ -9,7 +9,7 @@ from expecto.response_filter import FilterResult, ResponseFilter
 
 # A Ctrl key or Esc under xterm's modifyOtherKeys or the kitty keyboard
 # protocol: Ctrl-/ is "CSI 27 ; 5 ; 47 ~" or "CSI 47 ; 5 u" instead of 0x1F
-# (docs/Terminal.md §1).
+# (docs/Terminal.md, "Keys").
 _MODIFIED_KEY = re.compile(
     rb"\x1b\["
     rb"(?:27;(?P<xmod>\d+)(?::\d+)*;(?P<xcode>\d+)~"          # modifyOtherKeys
@@ -168,7 +168,7 @@ class InputRouter:
 
     def _claimed_keys(self) -> frozenset[int]:
         """The keys whose CSI-encoded form is decoded back to a control
-        byte (docs/Terminal.md §1)."""
+        byte (docs/Terminal.md, "Keys")."""
         if self.state == State.PASSTHROUGH:
             return frozenset({self._hotkey})
         editing = _CTRL_KEYS if self.state == State.QUERY else ()
@@ -179,7 +179,7 @@ class InputRouter:
             self._dispatch_byte(byte)
             return
         # The terminal's replies to the child must reach it even while
-        # input is withheld from it (docs/Terminal.md §2).
+        # input is withheld from it (docs/Terminal.md, "Replies from the terminal").
         result, seq = self._response_filter.feed(byte)
         if result == FilterResult.PASS:
             self._dispatch_byte(byte)

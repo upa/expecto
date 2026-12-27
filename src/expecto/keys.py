@@ -56,8 +56,8 @@ def parse_key_units(spec: str) -> list[bytes]:
 
     Plain characters are typed as-is (UTF-8); angle-bracket tokens name
     special keys: <CR>, <Up>, <F5>, control characters as <C-x>, and <lt>
-    for a literal "<". A line break ("\\n" or "\\r\\n") is typed as Enter
-    (docs/Execution.md §2); <C-j> still sends a real LF.
+    for a literal "<". A line break ("\\n" or "\\r\\n") is typed as Enter;
+    <C-j> still sends a real LF.
 
     Raises ValueError (naming the offending token) for an unknown key or
     an unclosed "<"."""

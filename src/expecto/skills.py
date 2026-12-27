@@ -12,13 +12,13 @@ if TYPE_CHECKING:
 SKILL_FILE = "SKILL.md"
 FRONTMATTER_FENCE = "---"
 
-# Begins the name of a skill from an MCP server (docs/Skills.md §3.1).
+# Begins the name of a skill from an MCP server (docs/Extensions.md).
 MCP_SKILL_PREFIX = "mcp:"
 
 
 @dataclass(frozen=True)
 class Skill:
-    """One skill from <skills_dir>/<name>/SKILL.md (docs/Skills.md)."""
+    """One skill from <skills_dir>/<name>/SKILL.md (docs/Extensions.md)."""
 
     name: str            # the directory name, which is authoritative
     description: str

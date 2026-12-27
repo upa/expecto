@@ -95,7 +95,7 @@ SKILL_TRUNCATION_HINT = (
     "that the skill is too long instead of guessing what it says."
 )
 
-# Ctrl-E, a space, and Ctrl-U (docs/Execution.md §3).
+# Ctrl-E, a space, and Ctrl-U (docs/Execution.md).
 _CLEAR_LINE = b"\x05 \x15"
 
 _LABEL_MAX_CHARS = 200
@@ -316,7 +316,7 @@ class Executor:
 
     async def _nudge_prompt(self) -> None:
         """Give the shell a fresh prompt before the first command of this
-        execution is typed (docs/Execution.md §3)."""
+        execution is typed (docs/Execution.md)."""
         if not self._nudge_pending:
             return
         self._nudge_pending = False
@@ -326,7 +326,7 @@ class Executor:
 
     def restore_prompt(self, answered: bool = False) -> None:
         """Leave the user at a fresh prompt, unless Enter could answer a
-        question or reach a program (docs/Execution.md §3). answered: the
+        question or reach a program (docs/Execution.md). answered: the
         execution ended with a final answer and leaves no question open."""
         state = self._screen.shell_state
         at_prompt = state is ShellState.READY or (
@@ -559,7 +559,7 @@ class Executor:
 
     def _load_skill(self, name: str, file: str) -> str:
         """One of the user's skills, or a file bundled with it
-        (docs/Skills.md)."""
+        (docs/Extensions.md)."""
         skill = self._skills.get(name)
         if skill is None:
             from_mcp = self._mcp.skills if self._mcp is not None else []
@@ -583,7 +583,7 @@ class Executor:
         self, mcp: MCPManager, ref: MCPSkillRef, file: str,
     ) -> str:
         """A skill from an MCP server, or another of its files, if the user
-        allows it (docs/Skills.md §3)."""
+        allows it (docs/Extensions.md)."""
         if file == SKILL_FILE:
             file = ""
         label = one_line(f"{ref.name}/{file}" if file else ref.name, _LABEL_MAX_CHARS)

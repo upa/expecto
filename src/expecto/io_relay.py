@@ -22,7 +22,7 @@ _ERROR_MAX_CHARS = 400
 
 class IORelay:
     """The single always-on relay pump plus the event hub for executions
-    (docs/Design.md §3)."""
+    (docs/Design.md, "Concurrency")."""
 
     def __init__(
         self,
@@ -73,7 +73,7 @@ class IORelay:
     @contextlib.contextmanager
     def pty_held(self) -> Iterator[None]:
         """Leave pty output in the kernel buffer during the block, so that
-        it does not mix with what expecto draws (docs/Terminal.md §5)."""
+        it does not mix with what expecto draws (docs/Terminal.md)."""
         loop = asyncio.get_running_loop()
         held = self._pty_fd >= 0 and loop.remove_reader(self._pty_fd)
         try:

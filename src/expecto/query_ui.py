@@ -77,7 +77,7 @@ class QueryModeUI:
         """Keep the query text on screen and mark the prompt invisible.
 
         A trailing space closes it, so that the spinner does not run
-        straight on from it. No newline is written (docs/Terminal.md §3)."""
+        straight on from it. No newline is written (docs/Terminal.md, "Query line")."""
         if not self._visible:
             return
         self._move_cursor(len(self._text))

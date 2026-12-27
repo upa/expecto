@@ -16,7 +16,7 @@ class FilterResult(enum.Enum):
 
 class ResponseFilter:
     """Picks the terminal's replies to the child out of the input, byte by
-    byte (docs/Terminal.md §2).
+    byte (docs/Terminal.md, "Replies from the terminal").
 
     Replies are the CSI sequences that keyboards do not send, and all OSC
     and DCS strings. SS3 sequences ("ESC O" and one byte) are keys, but are

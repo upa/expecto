@@ -65,7 +65,7 @@ async def wait_finish(
     typed: bool,
 ) -> SettleResult:
     """Wait until the command on the terminal finishes or needs input
-    (docs/Execution.md §4), or until settle_timeout_ms have passed.
+    (docs/Execution.md, "Completion detection"), or until settle_timeout_ms have passed.
 
     typed tells whether something was typed right before. Otherwise text
     left on the cursor's row is old, and says nothing until there is new

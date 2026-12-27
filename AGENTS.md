@@ -11,21 +11,22 @@ works over ssh and on vendor CLIs.
 
 ## Documents
 
-Read `docs/Development.md` before changing anything. It covers the
-build, the tests, the type check, the source map and the conventions.
+Read `docs/Design.md` first: it explains the terms and the architecture.
+Read `docs/Development.md` before changing anything: it covers the
+commands, the tests, the source map and the conventions. Read the others
+when you work on the part that they describe.
 
 | document | contents |
 |:--|:--|
 | `README.md` | overview, installation, usage and configuration for users |
+| `docs/Design.md` | purpose, terms, architecture, a query from start to end, concurrency, session, safety, limitations, TODO |
+| `docs/Terminal.md` | keys, the query line, slash commands, the captured screen, drawing on the user's terminal |
+| `docs/Execution.md` | the loop between the agent and the terminal, completion detection, interrupts |
+| `docs/Safeguard.md` | the rating of commands and keys by the judge, and their confirmation by the user |
+| `docs/Conversation.md` | what the agent and the judge are told, the prompt cache, compaction, logs |
+| `docs/Extensions.md` | MCP servers and skills |
+| `docs/Config.md` | configuration files, precedence, handling of mistakes |
 | `docs/Development.md` | commands, tests, source map, conventions, release |
-| `docs/Design.md` | purpose, operation, concurrency, session lifecycle, safety and its open issues, limitations, TODO; start here for the design |
-| `docs/Terminal.md` | the hotkey, terminal responses, the query line, screen capture, display, slash commands |
-| `docs/Execution.md` | the execution loop, terminal tools, completion detection, interrupts, system prompt |
-| `docs/Safeguard.md` | the review and the confirmation of commands and keys before they are typed |
-| `docs/Conversation.md` | the message history, prompt cache, compaction |
-| `docs/Config.md` | configuration files, precedence, environment variables, errors |
-| `docs/MCP.md` | the MCP client |
-| `docs/Skills.md` | Agent Skills |
 
 ## README.md
 

@@ -1,52 +1,58 @@
-# Conversation history
+# Conversations with the LLMs
 
-## 1. Overview
+expecto keeps two conversations, one with the agent and one with the judge. The API is stateless: every request contains the entire conversation so far. This document describes what the two conversations contain, and how expecto keeps them fast, affordable, and short enough. [Design.md](Design.md) introduces the terms.
 
-expecto keeps one Chat Completions conversation for the entire session and holds its history itself. Only compaction (§5) and `/clear` (§6) start it over. The LLM that reviews commands has a separate history (`Safeguard.md`).
+## Two conversations
 
 ```
-system     system prompt
-user       query 1: screen with scrollback + goal
-assistant  tool call
-tool       result
-...
-assistant  final answer
-user       query 2: new output since the last execution + goal
-...
+ agent                                        judge
+ system     instructions, skills, AGENTS.md   system   instructions
+ user       query 1 with the screen           user     command 1
+ assistant  tool call                         user     command 2
+ tool       result                            user     command 3
+ ...                                          ...
+ assistant  final answer
+ user       query 2 with the new output
+ ...
 ```
 
-## 2. Prompt cache
+The two conversations are separate so that neither influences the other. The agent never learns how the judge rated a command. If it did, it could rephrase a command until the rating is low. [Safeguard.md](Safeguard.md#judge) explains what the judge learns about the work of the agent.
 
-The prompt cache works only on an exact prefix, so every request extends the previous one. expecto only appends messages, replays responses exactly as received, and keeps the system prompt and tool definitions fixed for the session. Only compaction, clearing the conversation, and changing the model break the prefix; each model has its own cache. Reasoning tokens are not carried over, a limitation of Chat Completions.
+The conversation with the agent lasts for the whole session. The agent therefore remembers earlier queries, including those that ended with an error or Ctrl-C.
 
-## 3. Query context
+## Instructions to the agent
 
-The first query of a conversation carries the screen with its scrollback. Later queries carry only the output produced since the last execution ended, because earlier screens are already in the history. That output tells the LLM what the user did by hand.
+The system message consists of expecto's own instructions, the list of available skills, a note on MCP tools if there are any, and the content of the user's `AGENTS.md`. The user's file adds knowledge about their environment, such as host names and preferred commands. It does not replace the rules for using the tools. The system message is built when the session starts and does not change after that.
 
-expecto trims both to `new_output_max_chars`, keeping the end because the latest output matters most. Trimmed output never reaches the LLM.
+## What a query carries
 
-The goal comes last in the message, where the LLM weighs it most.
+The first query of a conversation carries the captured screen with the lines that have scrolled off. Each later query carries only the output that has appeared since the previous execution, because the earlier output is already in the conversation. In this way, the agent also learns what the user has done by hand between two queries.
 
-## 4. Tool results
+If the text is too long, expecto keeps the end, because the latest output matters most. The user's request comes last in the message.
 
-The API rejects a history in which a tool call has no result. expecto therefore records one for every call, even if the arguments were invalid, the user declined it, or it never started. After an interruption, the result is the output so far and a note.
+Every tool call in the conversation needs a result, or the API rejects the next request. expecto therefore records a result for every call, including calls that were declined, interrupted, or never carried out.
 
-## 5. Compaction
+## Prompt cache
 
-Every request sends and bills the entire history, so it cannot grow without bound. When a query ends for any reason and the last prompt reaches `compact_thresh_percent` of `context_window`, expecto has the LLM summarize the session (environment, activities, notes) and resets the history to the system prompt.
+LLM backends keep the processed form of recent requests. If a new request begins with exactly the same text as an earlier one, that part is cheaper and faster. Because each request repeats the whole conversation, almost all of the request can come from this cache, but only if nothing at the beginning changes.
 
-The threshold is a percentage so it follows the window. The default of 75 leaves room for one query's tool results and the compaction request. If the backend reports no token usage, expecto estimates the size at 4 characters per token.
+This is why expecto only appends to a conversation. The instructions, the tool definitions, and the list of skills stay fixed for the session. Each request for a rating adds exactly one message. The cache starts anew after a compaction, after `/clear`, and after a change of the model.
 
-Compaction runs in the background after control returns to the user. The next query waits for it. Ctrl-C interrupts that wait, not the compaction.
+## Compaction
 
-The compaction request keeps the history and the tool definitions, with tool use disabled, so that it can hit the cache. It also carries an answer schema, so a backend that places the schema before the messages may miss the cache. expecto puts the summary in the next user message, together with the screen and its scrollback, not in the system prompt, which must stay fixed.
+A conversation cannot grow without limit. The context window of the model is finite, and every request pays for the whole conversation. When the conversation reaches a set percentage of the context window (`compact_thresh_percent`), expecto has the LLM summarize the session: the environment, what has been done, and what is worth remembering. A new conversation then begins with the same instructions. Its first message carries the summary, the captured screen, and the next query.
 
-If compaction fails, expecto keeps the history and retries after the next query. The error appears only in the JSONL log.
+The threshold leaves room for the work of one more query and for the request that asks for the summary.
 
-`/compact` starts compaction regardless of the size of the conversation. The user waits for it, so Ctrl-C cancels it, and a failure is shown on the terminal.
+Compaction starts after an execution and runs in the background, so the user can go on working. If the user submits a query while the compaction is running, expecto first waits for the summary. If compaction fails, the conversation stays as it is, and expecto tries again after the next execution. `/compact` compacts at once. The user waits for it and can stop it with Ctrl-C, which leaves the conversation as it is.
 
-## 6. Clearing the conversation
+The judge's conversation restarts at the same time, but without a summary. It keeps only the user's past queries, because one of them may contain a restriction, such as "do not commit", that still holds.
 
-`/clear` discards the history of the agent and of the judge without a summary. The judge also forgets the past goals, because the agent is no longer pursuing them. The token counts, the model, the effort, and the approvals for the session stay.
+`/clear` starts both conversations over without a summary, and the judge forgets the past queries too. The next query carries the captured screen again.
 
-The terminal is not part of the conversation. The next query carries the screen with its scrollback, like the first query of a session, so the LLM still sees earlier output that is there.
+**Limitation:** compaction does not run during an execution. A single long execution can therefore outgrow the context window. The next request then fails, and so may the compaction, whose request is longer still. The user can then start over with `/clear`.
+
+## Records of the conversations
+
+- **The request log** (`log_file`) records the queries, the requests and responses of the agent, and the requests to the judge with its ratings, one JSON object per line. Each request is logged with only the messages that are new, so the log does not repeat the conversation.
+- **`/dump`** saves the conversation with the agent or the judge as it stands, in the form of a request to the LLM. The ratings are missing, because they are not part of the conversation. What expecto adds only with the next message is missing too: the summary after a compaction, and the events since the last rating.
