@@ -78,8 +78,8 @@ hand in between.
 ## Command Approval
 
 An LLM may try to run potentially dangerous commands and
-keystorkes. As in the auto mode of Claude Code, another LLM judges the
-risk of those inputs by the agent , and `expecto` asks for your
+keystrokes. As in the auto mode of Claude Code, another LLM judges the
+risk of those inputs by the agent, and `expecto` asks for your
 approval depending on the result.
 
 ```
