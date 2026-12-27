@@ -65,36 +65,37 @@ def parse_hotkey(spec: str) -> int:
 
 
 class ConfigError(Exception):
-    """A config file that expecto refuses to start with."""
+    """The problems of a config file that expecto refuses to start with."""
+
+    def __init__(self, *problems: str) -> None:
+        super().__init__("\n".join(problems))
+        self.problems = problems
 
 
 class _Table:
     """A TOML table consumed key by key; leftovers are unknown keys.
 
-    Bad values are never fatal: they produce a warning and are ignored."""
+    Everything invalid is added to errors, so that the user sees all of it
+    at once."""
 
     def __init__(
-        self, data: dict[str, object], path: str, warnings: list[str],
+        self, data: dict[str, object], path: str, errors: list[str],
     ) -> None:
         self._data = dict(data)
         self._path = path
-        self._warnings = warnings
+        self._errors = errors
 
-    def warn(self, key: str, message: str) -> None:
-        self._warnings.append(f"{self._path}: {key}: {message}")
+    def error(self, key: str, message: str) -> None:
+        self._errors.append(f"{self._path}: {key}: {message}")
 
     def take(
-        self,
-        key: str,
-        expected: str,
-        valid: Callable[[object], bool],
-        instead: str = "using the default",
+        self, key: str, expected: str, valid: Callable[[object], bool],
     ) -> object | None:
-        """Consume a key. None when absent or not valid (warned)."""
+        """Consume a key. None when absent or not valid."""
         value = self._data.pop(key, None)
         if value is None or valid(value):
             return value
-        self.warn(key, f"expected {expected}, got {value!r}; {instead}")
+        self.error(key, f"expected {expected}, got {value!r}")
         return None
 
     def take_str(self, key: str) -> str | None:
@@ -111,8 +112,14 @@ class _Table:
         try:
             return parse(value)
         except ValueError as exc:
-            self.warn(key, f"{exc}; using the default")
+            self.error(key, str(exc))
             return None
+
+    def take_required(self, key: str, parse: Callable[[str], str] = str) -> str:
+        """Consume a string key that must be set. "" when it is not valid."""
+        if self._data.get(key, "") == "":
+            self.error(key, "is required")
+        return self.take_parsed(key, parse) or ""
 
     def take_int(
         self, key: str, minimum: int = 1, maximum: int | None = None,
@@ -139,28 +146,26 @@ class _Table:
 
     def take_section(self, name: str) -> _Table:
         """Consume a section; an absent one is empty."""
-        data = self._data.pop(name, {})
-        assert isinstance(data, dict)  # checked by _apply_toml
+        data = self.take(name, "a section", lambda v: isinstance(v, dict))
         return _Table(
-            cast("dict[str, object]", data), f"{self._path}: {name}", self._warnings,
+            cast("dict[str, object]", data or {}), f"{self._path}: {name}", self._errors,
         )
+
+    def take_sections(self) -> dict[str, _Table]:
+        """Consume everything that is left, as sections."""
+        return {name: self.take_section(name) for name in list(self._data)}
 
     def reject_api_key(self) -> None:
         if self._data.pop("api_key", None) is not None:
-            self.warn(
+            self.error(
                 "api_key",
                 "API keys are not read from the config file; "
-                "set OPENAI_API_KEY in the environment (ignored)",
+                "set OPENAI_API_KEY in the environment",
             )
 
-    def take_rest(self) -> dict[str, object]:
-        """Consume everything that is left."""
-        rest, self._data = self._data, {}
-        return rest
-
-    def warn_unknown(self, kind: str = "key") -> None:
+    def reject_unknown(self, message: str = "unknown key") -> None:
         for key in self._data:
-            self.warn(key, f"unknown {kind} (ignored)")
+            self.error(key, message)
 
 
 def _choice(choices: tuple[str, ...]) -> Callable[[str], str]:
@@ -189,43 +194,30 @@ class MCPServerConfig:
 _ENV_REF = re.compile(r"\A\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\Z")
 
 
-def _parse_mcp_server(
-    name: str, raw: object, prefix: str, warnings: list[str],
-) -> MCPServerConfig:
-    """Raises ValueError when the server cannot be used."""
-    if not isinstance(raw, dict):
-        raise ValueError(f"expected a table, got {raw!r}")
-    table = _Table(cast("dict[str, object]", raw), prefix, warnings)
-    type_ = table.take_parsed("type", _choice(MCP_SERVER_TYPES))
-    if type_ is None:
-        raise ValueError(f"type must be one of {', '.join(MCP_SERVER_TYPES)}")
-
+def _parse_mcp_server(name: str, table: _Table) -> MCPServerConfig:
+    type_ = table.take_required("type", _choice(MCP_SERVER_TYPES))
     server = MCPServerConfig(name=name, type=cast("MCPServerType", type_))
+    if not type_:
+        return server  # Which other keys are valid depends on the type.
     if type_ == "stdio":
-        command = table.take_str("command")
-        if command is None:
-            raise ValueError("command is required for stdio")
-        server.command = command
+        server.command = table.take_required("command")
         args = table.take("args", "a list of strings", lambda v: (
             isinstance(v, list) and all(isinstance(item, str) for item in v)
-        ), "ignored")
+        ))
         env = table.take("env", "a table of strings", lambda v: (
             isinstance(v, dict) and all(isinstance(item, str) for item in v.values())
-        ), "ignored")
+        ))
         server.args = cast("list[str]", args or [])
         server.env = cast("dict[str, str]", env or {})
     else:
-        url = table.take_str("url")
-        if url is None:
-            raise ValueError(f"url is required for {type_}")
-        server.url = url
+        server.url = table.take_required("url")
         server.token = table.take_str("token") or ""
         if (match := _ENV_REF.match(server.token)) is not None:
             if match[1] not in os.environ:
-                raise ValueError(f"token: environment variable {match[1]} is not set")
-            server.token = os.environ[match[1]]
+                table.error("token", f"environment variable {match[1]} is not set")
+            server.token = os.environ.get(match[1], "")
 
-    table.warn_unknown()
+    table.reject_unknown()
     return server
 
 
@@ -271,16 +263,16 @@ class ExpectoConfig:
         cls,
         config_file: str | None = None,
         config_dir: str | None = None,
-    ) -> tuple[ExpectoConfig, list[str]]:
+    ) -> ExpectoConfig:
         """Build the effective config: built-in defaults overridden by the
         TOML config file. The API key comes from the environment
         (OPENAI_API_KEY, the only setting that does); CLI flags are applied
-        on top by the caller. Returns (config, warnings).
+        on top by the caller.
 
         config_dir (--config-dir) is the directory the default file paths
         are resolved against. An explicitly given config_file that does not
         exist raises FileNotFoundError; the default path is optional.
-        Raises ConfigError for invalid TOML and for a key outside a section."""
+        Raises ConfigError for invalid TOML, keys and values."""
         config = cls(
             shell=os.environ.get("SHELL", "/bin/bash"),
             openai_api_key=os.environ.get("OPENAI_API_KEY", ""),
@@ -289,7 +281,6 @@ class ExpectoConfig:
             agents_md_file=config_path("AGENTS.md", config_dir),
             skills_dir=config_path("skills", config_dir),
         )
-        warnings: list[str] = []
         path = config_file
         if path is None:
             path = config_path("config.toml", config_dir)
@@ -299,12 +290,12 @@ class ExpectoConfig:
         except FileNotFoundError:
             if config_file is not None:
                 raise
-            return config, warnings
+            return config
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
             raise ConfigError(f"{path}: invalid TOML: {exc}") from exc
 
-        _apply_toml(config, data, path, warnings)
-        return config, warnings
+        _apply_toml(config, data, path)
+        return config
 
     def context_window(self) -> tuple[int, str]:
         """The model's context window in tokens and where it came from:
@@ -384,18 +375,12 @@ _ATTRIBUTES = {
 
 
 def _apply_toml(
-    config: ExpectoConfig, data: dict[str, object], path: str, warnings: list[str],
+    config: ExpectoConfig, data: dict[str, object], path: str,
 ) -> None:
-    root = _Table(data, path, warnings)
+    """Raises ConfigError when a key or a value is not valid."""
+    errors: list[str] = []
+    root = _Table(data, path, errors)
     root.reject_api_key()
-    for key, value in data.items():
-        # Ignoring such a key with a warning, like an unknown one, could
-        # send the API key of another service to the default base_url.
-        if not isinstance(value, dict) and key != "api_key":
-            raise ConfigError(
-                f"{path}: {key}: settings must be in a section, such as [llm]",
-            )
-
     for name, settings in _SETTINGS.items():
         section = root.take_section(name)
         if name == "llm":
@@ -408,20 +393,20 @@ def _apply_toml(
             values = {"colors": replace(config.colors, **values)}
         for attribute, value in values.items():
             setattr(config, attribute, value)
-        section.warn_unknown()
-    # Here "" differs from an absent key: it unsets the default.
-    approval = cast("dict[str, object]", data.get("command_approval", {}))
-    if approval.get("judge_reasoning_effort") == "":
-        config.judge_reasoning_effort = None
+        section.reject_unknown()
 
     mcp = root.take_section("mcp")
     if (v := mcp.take_int("connect_timeout_ms")) is not None:
         config.mcp_connect_timeout_ms = v
-    for name, raw in mcp.take_rest().items():
-        prefix = f"{path}: mcp.{name}"
-        try:
-            config.mcp_servers.append(_parse_mcp_server(name, raw, prefix, warnings))
-        except ValueError as exc:
-            warnings.append(f"{prefix}: {exc}; server ignored")
+    config.mcp_servers = [
+        _parse_mcp_server(name, table) for name, table in mcp.take_sections().items()
+    ]
 
-    root.warn_unknown("section")
+    root.reject_unknown("no such section; settings must be in one, such as [llm]")
+    if errors:
+        raise ConfigError(*errors)
+
+    # Here "" differs from an absent key: it unsets the default.
+    approval = cast("dict[str, object]", data.get("command_approval", {}))
+    if approval.get("judge_reasoning_effort") == "":
+        config.judge_reasoning_effort = None

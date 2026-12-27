@@ -15,7 +15,7 @@ By default, all files are in one directory, `~/.expecto`, or the one given with 
 | `dangerous_patterns.txt` | additional dangerous patterns ([Safeguard.md](Safeguard.md#fixed-checks)) |
 | `allowed_commands.txt` | commands that the user has allowed permanently; the only file here that expecto writes on its own |
 
-- **Secrets are separate from settings**, so that `config.toml` can be shared or kept under version control. expecto ignores an API key in `config.toml`, with a warning. The token of an MCP server can refer to an environment variable instead of containing the secret.
+- **Secrets are separate from settings**, so that `config.toml` can be shared or kept under version control. expecto does not accept an API key in `config.toml`. The token of an MCP server can refer to an environment variable instead of containing the secret.
 - **There is only one place to look.** expecto does not search the current directory for a `.env`, so it behaves the same wherever it is started.
 - **Patterns have a file of their own**, because regular expressions are easy to get wrong inside the quotes of TOML.
 
@@ -32,12 +32,12 @@ Two defaults need an explanation:
 
 ## Mistakes in the configuration
 
-The user needs expecto to reach a shell, and a typing mistake in a file should not prevent that. expecto therefore warns, ignores the invalid setting, and starts. A missing file is normal and causes no message, even if `config.toml` names it.
-
 expecto refuses to start in these cases:
 
-- There is no API key.
-- A file or directory given on the command line does not exist, because the user has just asked for it.
-- `config.toml` is not valid TOML, or a setting is outside a section. Without a `base_url`, requests go to OpenAI. If expecto ignored the `base_url` of another service, it would send the key of that service to OpenAI. This protection is incomplete: a `base_url` with a misspelled name or a wrong type causes only a warning.
+- **There is no API key.**
+- **A file or directory given on the command line does not exist.** The user has just asked for it.
+- **`config.toml` is invalid**: it is not valid TOML, or it contains an unknown section, an unknown key, or an invalid value. Going on without the setting can do harm. Without a `base_url`, for example, requests go to OpenAI, so ignoring a misspelled `base_url` would send the API key of another service to OpenAI. expecto reports all invalid settings at once.
+
+In the other files, expecto skips what it cannot use, such as a skill without a description or an invalid pattern, and starts with a warning. An MCP server that cannot be reached is skipped in the same way ([Extensions.md](Extensions.md#mcp-servers)). A file that does not exist is normal and causes no message, even if `config.toml` names it.
 
 Some mistakes are not handled well. expecto stops at the start with a Python error if it cannot write to `raw_io_log_file`, if it may not read `config.toml`, or if a skill, `AGENTS.md`, or `dangerous_patterns.txt` is not valid UTF-8. If it cannot write to `log_file`, every query fails. If the program named by `shell` does not exist, the session ends at once.

@@ -118,9 +118,10 @@ def warn(message: str) -> None:
     status(f"warning: {message}", Mark.PROBLEM)
 
 
-def fail(message: str) -> NoReturn:
-    """Report a startup problem and exit."""
-    status(f"error: {message}", Mark.PROBLEM)
+def fail(*messages: str) -> NoReturn:
+    """Report the problems that prevent a start and exit."""
+    for message in messages:
+        status(f"error: {message}", Mark.PROBLEM)
     sys.exit(1)
 
 
@@ -142,14 +143,12 @@ def main(argv: list[str] | None = None) -> None:
         fail(f"env file not found: {args.env}")
 
     try:
-        config, config_warnings = ExpectoConfig.load(args.config, args.config_dir)
+        config = ExpectoConfig.load(args.config, args.config_dir)
     except FileNotFoundError:
         fail(f"config file not found: {args.config}")
     except ConfigError as exc:
-        fail(str(exc))
+        fail(*exc.problems)
     set_colors(config.colors)
-    for warning in config_warnings:
-        warn(warning)
 
     if not config.openai_api_key:
         fail(

@@ -238,26 +238,10 @@ class TestStartupErrors:
         assert exc_info.value.code == 1
         assert "dangerous patterns file not found" in capsys.readouterr().err
 
-    def test_config_warnings_are_printed(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        """Warnings from the config file appear on stderr (the run itself
-        stops at the missing API key)."""
-        self._isolate(monkeypatch, tmp_path)
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-        config_file = tmp_path / "config.toml"
-        config_file.write_text("[llm]\nunknown_key = 1\n")
-        with pytest.raises(SystemExit):
-            main(["--config", str(config_file)])
-        err = capsys.readouterr().err
-        assert "expecto: warning:" in err
-        assert "unknown_key" in err
-
     @pytest.mark.parametrize(("text", "message"), [
-        ('base_url = "http://localhost/v1"\n', "base_url: settings must be in a section"),
+        ('base_url = "http://localhost/v1"\n', "base_url: no such section"),
+        ("[llm]\nbase_ulr = 1\n[log]\nlog_file = 2\n",
+         "log: log_file: expected a string, got 2"),
         ("[llm]\nbase_url = http://localhost/v1\n", "invalid TOML"),
     ])
     def test_unusable_config_file_exits(
