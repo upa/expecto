@@ -48,7 +48,7 @@ RUN python3 -m venv /opt/venv \
 ENV PATH=/opt/venv/bin:${PATH}
 
 # expecto itself (copied last: see the note at the top).
-COPY pyproject.toml /opt/expecto/
+COPY pyproject.toml README.md LICENSE /opt/expecto/
 COPY src /opt/expecto/src
 RUN /opt/venv/bin/pip install --no-cache-dir /opt/expecto
 COPY e2e-tests /opt/expecto/e2e-tests

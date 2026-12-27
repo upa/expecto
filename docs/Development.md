@@ -53,3 +53,13 @@ End-to-end tests run a real expecto against llama.cpp's `llama-server` with a sm
 - Type all code, avoid `Any`, and run `uv run ty check` before completing a change.
 - Limit documents to design, intent, and procedures that the code does not show. Do not name functions or variables. State each fact in one document and refer to it from the others.
 - Describe the present state in documents and comments; put history in commit messages. Fix documents and comments in the same change that makes them inaccurate. Keep comments to a minimum.
+
+## 5. Release
+
+Pushing a tag `v<version>` publishes expecto to PyPI as `expecto-agent` and then creates a GitHub Release whose description is the tag message.
+
+1. Set the version in `pyproject.toml`, run `uv lock`, and commit both files.
+2. Create the tag with `git tag -a v<version>`. Write the changes for users as a list; Git drops lines that start with `#`.
+3. Push the branch and the tag.
+
+PyPI never accepts the same version twice, so fix a broken release with a new version.

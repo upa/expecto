@@ -23,32 +23,36 @@ and starts sending keystrokes when queried (`?` indicates query mode).*
 
 ## How to use
 
-* Install
+### Install
+
+* `pip install expecto-agent`
+* `uv tool install expecto-agent`
+
+Install from source:
+
+* `pip install git+https://github.com/upa/expecto`
+* `uv tool install git+https://github.com/upa/expecto`
+
+
+### Run `expecto` in Your Terminal
 
 ```console
-# uv
-uv tool install git+https://github.com/upa/expecto
-
-# pip
-pip install git+https://github.com/upa/expecto
-```
-
-* Set an API key and run
-
-```console
+# Set API Key
 export OPENAI_API_KEY="[API KEY HERE]"
 
-# Execute the `expecto` command
+# Execute the expecto command
 expecto
 ```
 
 Press `Ctrl-/` (the default hotkey) to query your AI agent.
 
-`-u` overrides the endpoint url, and `-m` overrides the model. For
-example:
 
+#### With Other LLM Backends
+
+`-u` overrides the endpoint URL, and `-m` overrides the model. For example:
 ```console
-OPENAI_API_KEY=ollama expecto -u http://localhost:11434/v1 -m gpt-oss:20b
+export OPENAI_API_KEY=ollama
+expecto -u http://localhost:11434/v1 -m gpt-oss:20b
 ```
 
 See [Configuration](#configuration) for all available options.

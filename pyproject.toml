@@ -1,7 +1,10 @@
 [project]
-name = "expecto"
+name = "expecto-agent"
 version = "0.1.1"
 description = "Transparent TTY wrapper with LLM-powered command assistance"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "pyte>=0.8",
@@ -9,6 +12,9 @@ dependencies = [
     "python-dotenv>=1.2.2",
     "mcp[skills]>=2.4.1,<2.5",
 ]
+
+[project.urls]
+Repository = "https://github.com/upa/expecto"
 
 [project.scripts]
 expecto = "expecto.cli:main"
@@ -19,6 +25,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/expecto"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/README.md", "/LICENSE"]
 
 [dependency-groups]
 dev = [
