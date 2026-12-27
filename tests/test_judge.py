@@ -96,7 +96,7 @@ class TestRequest:
     async def test_effort_can_be_left_out(self) -> None:
         judge, captured = _judge(READONLY, judge_reasoning_effort=None)
         await judge.review("ls", "$ ")
-        assert captured[0]["reasoning_effort"] is openai.omit
+        assert "reasoning_effort" not in captured[0]
 
 
 class TestHistory:

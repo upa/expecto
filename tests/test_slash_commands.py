@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 from collections.abc import Awaitable, Callable, Iterator
+from pathlib import Path
 
 import openai
 import pytest
@@ -251,6 +253,7 @@ class TestBuiltinCommands:
             "● /context: show how full the context window is",
             "● /compact: summarize the conversation to free space",
             "● /clear: forget the conversation and start a new one",
+            "● /dump agent|judge [path]: save what is sent to the LLM as JSON",
             "● /mcps: list the MCP tools",
             "● /skills: list the skills",
             "● /help: list the commands",
@@ -305,6 +308,44 @@ class TestBuiltinCommands:
         assert len(llm._messages) == 1
         assert judge._events == []
         assert llm.usage == {"old": TokenUsage(input=7)}
+
+    @pytest.mark.parametrize("role", ["agent", "judge"])
+    async def test_dump(
+        self, run: Shown, llm: LLMClient, judge: Judge, tmp_path: Path, role: str,
+    ) -> None:
+        llm._messages.append({"role": "user", "content": "日本"})
+        judge._messages.append({"role": "user", "content": "日本"})
+        path = tmp_path / "a b.json"
+        assert await run(f"/dump {role}  {path}") == [
+            f"● saved the context of the {role} (2 messages) to {path}",
+        ]
+        text = path.read_text(encoding="utf-8")
+        assert "日本" in text
+        assert json.loads(text) == (llm if role == "agent" else judge).request()
+        assert path.stat().st_mode & 0o777 == 0o600
+
+    async def test_dump_without_a_path(
+        self, run: Shown, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (line,) = await run("/dump judge")
+        (path,) = tmp_path.iterdir()
+        assert re.fullmatch(r"expecto-judge-\d{8}-\d{6}\.json", path.name)
+        assert line.endswith(f" to {path}")
+
+    async def test_dump_keeps_an_existing_file(
+        self, run: Shown, tmp_path: Path,
+    ) -> None:
+        path = tmp_path / "notes"
+        path.write_text("mine")
+        assert await run(f"/dump agent {path}") == [
+            f"! cannot write {path}: File exists",
+        ]
+        assert path.read_text() == "mine"
+
+    @pytest.mark.parametrize("args", ["", " worker", " /tmp/x.json"])
+    async def test_dump_of_something_else(self, run: Shown, args: str) -> None:
+        assert await run(f"/dump{args}") == ["! /dump takes agent or judge, and optionally a path"]
 
     async def test_mcps_without_a_server(self, run: Shown) -> None:
         assert await run("/mcps") == [

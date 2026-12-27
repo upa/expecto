@@ -84,4 +84,11 @@ Changes made with `/model` and `/effort` last for the session; expecto does not 
 
 `/usage` adds up the token counts that the backend reports. A request that ends early, because of Ctrl-C or a timeout, has no count and is missing from the sum.
 
+`/dump` saves the body of a Chat Completions request as JSON: the model, the messages, the tools or the answer schema, and the other parameters.
+
+- For the agent, it is the conversation so far. The next query adds one message to it, which also carries the summary if the conversation has just been compacted.
+- For the judge, it is the request of the last review. The events since then are not in it yet.
+
+The file has mode 0600, because the messages contain what was on the screen. Without a path, its name is made from the role and the time. A relative path starts at the directory where expecto was started, since expecto does not know the current directory of the shell, so the message shows the full path. expecto never overwrites a file, because a typo in the path could destroy one.
+
 `Conversation.md` describes `/compact` and `/clear`, `MCP.md` describes `/mcps`, and `Skills.md` describes `/skills`.

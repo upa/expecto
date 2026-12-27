@@ -101,17 +101,18 @@ You can stop the agent by pressing `Ctrl-C` at any time.
 
 A query that starts with `/` is a command to `expecto` itself:
 
-| Command           | Description                                                     |
-|:------------------|:----------------------------------------------------------------|
-| `/model [name]`   | Show or change the model.                                       |
-| `/effort [level]` | Show or change the reasoning effort.                            |
-| `/usage`          | Show the tokens used in this session.                           |
-| `/context`        | Show how full the context window is.                            |
-| `/compact`        | Summarize the conversation to free space in the context window. |
-| `/clear`          | Make the agent forget the conversation and start a new one.     |
-| `/mcps`           | List the MCP tools and the servers that failed to connect.      |
-| `/skills`         | List the skills.                                                |
-| `/help`           | List the commands.                                              |
+| Command                                      | Description                                                                     |
+|:---------------------------------------------|:--------------------------------------------------------------------------------|
+| `/model [name]`                              | Show or change the model.                                                       |
+| `/effort [level]`                            | Show or change the reasoning effort.                                            |
+| `/usage`                                     | Show the tokens used in this session.                                           |
+| `/context`                                   | Show how full the context window is.                                            |
+| `/compact`                                   | Summarize the conversation to free space in the context window.                 |
+| `/clear`                                     | Make the agent forget the conversation and start a new one.                     |
+| `/dump agent [path]`<br>`/dump judge [path]` | Save the context of the agent, or of the LLM that judges risks, to a JSON file. |
+| `/mcps`                                      | List the MCP tools and the servers that failed to connect.                      |
+| `/skills`                                    | List the skills.                                                                |
+| `/help`                                      | List the commands.                                                              |
 
 
 

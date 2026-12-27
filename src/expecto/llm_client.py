@@ -21,6 +21,9 @@ if TYPE_CHECKING:
         ChatCompletionMessageFunctionToolCallParam,
         ChatCompletionMessageParam,
     )
+    from openai.types.chat.completion_create_params import (
+        CompletionCreateParamsStreaming,
+    )
     from openai.types.completion_usage import CompletionUsage
 
     from expecto.config import ExpectoConfig
@@ -531,6 +534,20 @@ class LLMClient:
         self._last_prompt_tokens = 0
         self._logged_messages = 0
 
+    def request(self) -> CompletionCreateParamsStreaming:
+        """The body of a request with the conversation as it is now."""
+        params: CompletionCreateParamsStreaming = {
+            "model": self._config.model,
+            "messages": self._messages,
+            "tools": self._tools,
+            "parallel_tool_calls": False,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if self._config.openai_reasoning_effort:
+            params["reasoning_effort"] = self._config.openai_reasoning_effort
+        return params
+
     async def step(
         self, on_delta: Callable[[str], None] | None = None,
     ) -> StepResult:
@@ -549,15 +566,7 @@ class LLMClient:
         # Assembled by hand: the SDK's stream helper refuses to parse a call
         # to a tool without strict, such as those of MCP servers
         # (docs/MCP.md §3).
-        stream = await self.api_client.chat.completions.create(
-            model=model,
-            messages=self._messages,
-            tools=self._tools,
-            parallel_tool_calls=False,
-            reasoning_effort=self._config.openai_reasoning_effort or openai.omit,
-            stream=True,
-            stream_options={"include_usage": True},
-        )
+        stream = await self.api_client.chat.completions.create(**self.request())
         content = ""
         calls: dict[int, ChatCompletionMessageFunctionToolCallParam] = {}
         usage: CompletionUsage | None = None

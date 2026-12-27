@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import re
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
@@ -154,6 +157,29 @@ def builtin_commands(
         judge.clear()
         return "cleared the conversation"
 
+    async def dump(args: str) -> str:
+        role, _, path = args.partition(" ")
+        if role == "agent":
+            request = llm.request()
+        elif role == "judge":
+            request = judge.request()
+        else:
+            raise SlashCommandError("/dump takes agent or judge, and optionally a path")
+        name = path.strip() or time.strftime(f"expecto-{role}-%Y%m%d-%H%M%S.json")
+        full_path = os.path.abspath(os.path.expanduser(name))
+        text = json.dumps(request, ensure_ascii=False, indent=2) + "\n"
+        try:
+            # It may contain secrets that were on the screen.
+            fd = os.open(full_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with open(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+        except OSError as exc:
+            raise SlashCommandError(
+                f"cannot write {full_path}: {exc.strerror}",
+            ) from exc
+        count = len(list(request["messages"]))
+        return f"saved the context of the {role} ({count} messages) to {full_path}"
+
     async def mcps(_args: str) -> str:
         if mcp is None:
             return "no MCP servers (add [mcp.<name>] to config.toml)"
@@ -187,6 +213,9 @@ def builtin_commands(
         SlashCommand("context", "", "show how full the context window is", context),
         SlashCommand("compact", "", "summarize the conversation to free space", compact),
         SlashCommand("clear", "", "forget the conversation and start a new one", clear),
+        SlashCommand(
+            "dump", "agent|judge [path]", "save what is sent to the LLM as JSON", dump,
+        ),
         SlashCommand("mcps", "", "list the MCP tools", mcps),
         SlashCommand("skills", "", "list the skills", list_skills),
         SlashCommand("help", "", "list the commands", show_help),

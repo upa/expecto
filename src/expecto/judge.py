@@ -12,6 +12,9 @@ from expecto.style import excerpt
 
 if TYPE_CHECKING:
     from openai.types.chat import ChatCompletionMessageParam
+    from openai.types.chat.completion_create_params import (
+        CompletionCreateParamsNonStreaming,
+    )
     from openai.types.shared_params import ResponseFormatJSONSchema
 
     from expecto.config import ExpectoConfig
@@ -211,14 +214,14 @@ class Judge:
             f"\n\n## {'Keys' if keys else 'Command'} to Review\n{_encode(text)}"
         )
         self._events = []
-        model = self._config.judge_model or self._config.model
         self._messages.append({"role": "user", "content": content})
+        request = self.request()
         append_log_entry(self._log_file, {
-            "type": "judge_request", "model": model, "review": content,
+            "type": "judge_request", "model": request["model"], "review": content,
         })
         try:
             async with asyncio.timeout(self._timeout_s):
-                review = await self._request(model)
+                review = await self._send(request)
         except TimeoutError:
             error = f"timed out after {self._timeout_s:g}s"
         except openai.OpenAIError as exc:
@@ -233,14 +236,20 @@ class Judge:
         append_log_entry(self._log_file, {"type": "judge_error", "error": error})
         raise JudgeError(error)
 
-    async def _request(self, model: str) -> CommandReview:
-        response = await self._client.chat.completions.create(
-            model=model,
-            messages=self._messages,
-            response_format=_RESPONSE_FORMAT,
-            reasoning_effort=self._config.judge_reasoning_effort or openai.omit,
-        )
-        add_usage(self.usage, model, response.usage)
+    def request(self) -> CompletionCreateParamsNonStreaming:
+        """The body of a request with the reviews so far."""
+        params: CompletionCreateParamsNonStreaming = {
+            "model": self._config.judge_model or self._config.model,
+            "messages": self._messages,
+            "response_format": _RESPONSE_FORMAT,
+        }
+        if self._config.judge_reasoning_effort:
+            params["reasoning_effort"] = self._config.judge_reasoning_effort
+        return params
+
+    async def _send(self, request: CompletionCreateParamsNonStreaming) -> CommandReview:
+        response = await self._client.chat.completions.create(**request)
+        add_usage(self.usage, str(request["model"]), response.usage)
         message = response.choices[0].message
         if not message.content:
             raise ValueError(message.refusal or "empty answer")
