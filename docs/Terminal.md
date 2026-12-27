@@ -40,6 +40,8 @@ Submitting writes no newline. The line break comes from the echo of the Enter th
 
 The LLM receives clean text from an emulated screen with scrollback, not raw bytes. expecto decodes UTF-8 across reads so a character split between two reads does not look garbled to the LLM.
 
+Before the emulator gets the output, expecto removes the control sequences that the emulator would mistake for text, such as `ESC [ = 5 u`, which fish sends at each prompt. It recognizes them by their general form, not from a list, so sequences it does not know are covered too. The user's terminal still gets the output unchanged.
+
 "New output" since a given moment means the lines that have scrolled off and the visible rows that have changed since then, excluding rows that were above the cursor at that moment and have only moved up. After a screen clear, it is the entire visible screen.
 
 ## 5. Display during execution

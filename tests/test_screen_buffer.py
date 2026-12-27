@@ -208,3 +208,46 @@ class TestProgramState:
         assert not buf.input_pending
         buf.record_input(data)
         assert buf.input_pending is pending
+
+
+class TestControlSequences:
+    @pytest.mark.parametrize("sequence", [
+        b"\x1b[=5u", b"\x1b[<1u", b"\x1b[>4;2m", b"\x1b[!p", b"\x1b[4:3m",
+        b"\x1b[38:2::1:2:3m", b"\x1b[2 q", b"\x1b[1 @", b'\x1b[1"q', b"\x1b[?2026$p",
+        b"\x1bP+q696e646e\x1b\\", b"\x1b_Gf=1;AAAA\x1b\\", b"\x1b^x\x1b\\",
+        b"\x1bPcut off\x1b[m", b"\x1b F", b"\x1b*B", b"\x1b(B", b"\x1b[31m",
+        b"\x1b]0;title\x07", b"\x1b]7;file://h/\x1b\\",
+        b"\x1b[9J", b"\x1b[9K", b"\x1b[1;2;3;4H", b"\x1b\x1b[=5u", b"\x01", b"\x18",
+    ])
+    @pytest.mark.parametrize("split", [False, True])
+    def test_leaves_no_text(self, sequence: bytes, split: bool) -> None:
+        """Also when it arrives byte by byte. The text after it is kept."""
+        data = b"one\r\nA" + sequence + b"B"
+        buf = ScreenBuffer(rows=3, cols=20)
+        for chunk in [data[i:i + 1] for i in range(len(data))] if split else [data]:
+            buf.feed(chunk)
+        assert buf.get_text() == "one\nAB"
+
+    @pytest.mark.parametrize(("text", "recorded"), [
+        ("⚠\ufe0f Warning: full", "⚠ Warning: full"),
+        ("\ufeffname,value", "name,value"),
+        ("zero\u200bwidth", "zerowidth"),
+        ("e\u0301te\u0301 日本", "été 日本"),
+    ])
+    def test_text_after_a_character_without_a_width_is_kept(
+        self, text: str, recorded: str,
+    ) -> None:
+        buf = ScreenBuffer(rows=3, cols=40)
+        buf.feed(text.encode())
+        assert buf.get_text() == recorded
+
+    def test_line_of_a_shell_that_sets_a_keyboard_mode(self) -> None:
+        buf = ScreenBuffer(rows=3, cols=20)
+        buf.feed(b"\x1b[?2004h\x1b[=5uhost> \r\x1b[6Cecho hi")
+        assert buf.get_cursor_line() == "host> echo hi"
+        assert buf.shell_state is ShellState.READY
+
+    def test_sequences_that_move_the_cursor_still_do(self) -> None:
+        buf = ScreenBuffer(rows=3, cols=20)
+        buf.feed(b"abc\x1b[2;3Hd\x1b[1;1H\x1b[K")
+        assert buf.get_text() == "\n  d"

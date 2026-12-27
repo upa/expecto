@@ -1,18 +1,34 @@
 from __future__ import annotations
 
 import codecs
+import re
+import unicodedata
 from collections import deque
 from dataclasses import dataclass
 
 import pyte
 import pyte.modes
-from pyte.screens import Char, StaticDefaultDict
+from pyte.screens import Char, StaticDefaultDict, wcwidth
 
 from expecto.response_filter import FilterResult, ResponseFilter
 from expecto.settle import ShellState
 
 _BRACKETED_PASTE = 2004
 _ALTERNATE_SCREENS = frozenset({47, 1047, 1049})
+
+# Control sequences that pyte cannot parse: it would take their end for
+# text. They are told by their form (ECMA-48), whatever they mean.
+_UNPARSED = re.compile(
+    r"""\x1b+(?:
+        \[(?!\??[0-9;]*[@-~])[0-?]*[ -/]*[@-~]  # CSI, except the usual form
+        | [PX^_][^\x1b\x18\x1a]*(?:\x1b\\|(?=[\x1b\x18\x1a]))  # DCS, SOS, PM, APC
+        | (?![#%()])[ -/]+[0-~]  # ESC with intermediate characters
+    )""",
+    re.VERBOSE,
+)
+
+# The beginning of a control sequence whose end has not arrived yet.
+_INCOMPLETE = re.compile(r"\x1b+(?:[ -/]*|\[[0-?]*[ -/]*|[PX^_][^\x1b\x18\x1a]*)\Z")
 
 
 class _CountingDeque(deque[StaticDefaultDict[int, Char]]):
@@ -53,10 +69,38 @@ class _Screen(pyte.HistoryScreen):
         super().reset()
         self.full_screen = False
 
+    def draw(self, data: str) -> None:
+        # pyte drops everything after a character without a width, such as
+        # the variation selector in many emoji.
+        if not (data.isascii() and data.isprintable()):
+            data = "".join(c for c in data if wcwidth(c) > 0 or unicodedata.combining(c))
+        super().draw(data)
+
     def select_graphic_rendition(self, *attrs: int, private: bool = False) -> None:
         # "CSI ? ... m" asks for a keyboard mode and sets no attribute.
         if not private:
             super().select_graphic_rendition(*attrs)
+
+
+class _Stream(pyte.Stream):
+    """Stream that skips the control sequences pyte cannot handle."""
+
+    _held: str = ""
+
+    def feed(self, data: str) -> None:
+        data = _UNPARSED.sub("", self._held + data)
+        incomplete = _INCOMPLETE.search(data)
+        end = len(data) if incomplete is None else incomplete.start()
+        self._held = data[end:]
+        super().feed(data[:end])
+
+    def _send_to_parser(self, data: str) -> bool | None:
+        try:
+            return super()._send_to_parser(data)
+        except Exception:
+            # Unexpected parameters. pyte has restarted its parser, which
+            # goes on with plain text.
+            return True
 
 
 def _strip_blank_end(lines: list[str]) -> list[str]:
@@ -78,7 +122,7 @@ class ScreenBuffer:
         self._screen: _Screen = _Screen(cols, rows, history=scrollback_lines)
         self._history_top: _CountingDeque = _CountingDeque(maxlen=scrollback_lines)
         self._screen.history = self._screen.history._replace(top=self._history_top)
-        self._stream: pyte.Stream = pyte.Stream(self._screen)
+        self._stream: _Stream = _Stream(self._screen)
         self._screen.set_mode(pyte.modes.LNM)
         self._decoder: codecs.IncrementalDecoder = (
             codecs.getincrementaldecoder("utf-8")("replace")
@@ -99,10 +143,7 @@ class ScreenBuffer:
     def feed(self, data: bytes) -> None:
         """Feed one chunk of raw pty output to the emulator. The decoder
         joins a character that is split across two chunks."""
-        try:
-            self._stream.feed(self._decoder.decode(data))
-        except TypeError:
-            self._screen.reset()
+        self._stream.feed(self._decoder.decode(data))
 
     def _render_history_line(self, line: StaticDefaultDict[int, Char]) -> str:
         return "".join(line[col].data for col in sorted(line)).rstrip()
