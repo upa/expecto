@@ -52,12 +52,12 @@ class SlashCommandRunner:
     def __init__(
         self,
         commands: list[SlashCommand],
-        write_to_pty: Callable[[bytes], None],
+        restore_prompt: Callable[[], None],
         stdout_fd: int,
         relay: IORelay,
     ) -> None:
         self._commands: dict[str, SlashCommand] = {c.name: c for c in commands}
-        self._write_to_pty = write_to_pty
+        self._restore_prompt = restore_prompt
         self._stdout_fd = stdout_fd
         self._relay = relay
 
@@ -79,8 +79,7 @@ class SlashCommandRunner:
             )
             raise
         finally:
-            # Have the program on the terminal show a fresh prompt.
-            self._write_to_pty(b"\n")
+            self._restore_prompt()
 
     async def _run(self, text: str) -> str:
         match = _COMMAND_LINE.fullmatch(text.strip())

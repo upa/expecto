@@ -102,7 +102,7 @@ class TestRunner:
                 SlashCommand("bare", "", "just do it", bare),
                 SlashCommand("broken", "", "fail", broken),
             ],
-            write_to_pty=terminal.typed.append,
+            restore_prompt=lambda: terminal.typed.append(b"\n"),
             stdout_fd=terminal.fd,
             relay=_relay(),
         )
@@ -154,7 +154,7 @@ class TestRunner:
 
         runner = SlashCommandRunner(
             [SlashCommand("wait", "", "wait", wait)],
-            write_to_pty=terminal.typed.append,
+            restore_prompt=lambda: terminal.typed.append(b"\n"),
             stdout_fd=terminal.fd,
             relay=_relay(),
         )
@@ -199,7 +199,7 @@ class TestBuiltinCommands:
     ) -> Shown:
         runner = SlashCommandRunner(
             builtin_commands(config, llm, judge, mcp=None, skills=[]),
-            write_to_pty=terminal.typed.append,
+            restore_prompt=lambda: terminal.typed.append(b"\n"),
             stdout_fd=terminal.fd,
             relay=_relay(),
         )

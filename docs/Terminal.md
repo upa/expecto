@@ -34,7 +34,7 @@ expecto draws the prompt inline at the cursor. To move right, it prints the char
 
 A line whose first character is `/` is a slash command (§7) and has a color of its own, so the user can see before pressing Enter who will receive the line.
 
-Submitting writes no newline. The line break comes from the echo of a newline that expecto sends to the child (`Execution.md` §3).
+Submitting writes no newline. The line break comes from the echo of the Enter that expecto sends to the child, or from expecto itself when it sends none (`Execution.md` §3).
 
 ## 4. Screen capture
 
@@ -76,7 +76,7 @@ Messages at the start and the end of the session go to stderr. They appear mixed
 
 A slash command, `/name [arguments]`, is addressed to expecto, not to the agent. Only the first character of the line decides, because a simple rule is easy to predict. A query that begins with a path therefore needs a leading space. expecto never passes an unknown command on to the LLM, so a typo costs nothing, and the error message explains the leading space.
 
-A slash command runs as an execution, so Ctrl-C cancels it and it may wait, as `/compact` does for the LLM. It also ends like an execution, with a newline to the child (`Execution.md` §3).
+A slash command runs as an execution, so Ctrl-C cancels it and it may wait, as `/compact` does for the LLM. It also ends like an execution in which expecto typed nothing (`Execution.md` §3).
 
 The LLMs see neither the command nor its result. The agent cannot run a slash command, because the keys it types reach only the child.
 

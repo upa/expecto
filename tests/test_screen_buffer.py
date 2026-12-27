@@ -1,3 +1,5 @@
+import pytest
+
 from expecto.screen_buffer import ScreenBuffer
 from expecto.settle import ShellState
 
@@ -195,3 +197,14 @@ class TestProgramState:
         assert buf.full_screen
         buf.feed(b"\x1b[?1049l")
         assert not buf.full_screen
+
+    @pytest.mark.parametrize(("data", "pending"), [
+        (b"ls", True), (b"ls\r", False), (b"ls\n", False), (b"ls\x03", False),
+        (b"\x1b[A", True), (b"a\rb", True), (b"\x1b\r", False),
+        (b"\x1b[3;1R\x1b[?62;4c", False), (b"ls\x1b[3;1R", True),
+    ])
+    def test_input_pending(self, data: bytes, pending: bool) -> None:
+        buf = ScreenBuffer()
+        assert not buf.input_pending
+        buf.record_input(data)
+        assert buf.input_pending is pending

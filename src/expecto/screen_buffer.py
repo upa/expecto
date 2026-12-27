@@ -8,6 +8,7 @@ import pyte
 import pyte.modes
 from pyte.screens import Char, StaticDefaultDict
 
+from expecto.response_filter import FilterResult, ResponseFilter
 from expecto.settle import ShellState
 
 _BRACKETED_PASTE = 2004
@@ -82,6 +83,18 @@ class ScreenBuffer:
         self._decoder: codecs.IncrementalDecoder = (
             codecs.getincrementaldecoder("utf-8")("replace")
         )
+        # Whether the child's command line may hold text not yet entered.
+        self.input_pending: bool = False
+        self._response_filter: ResponseFilter = ResponseFilter()
+
+    def record_input(self, data: bytes) -> None:
+        """Note what was sent to the child: only Enter and Ctrl-C are sure
+        to leave its command line empty. The terminal's replies to the
+        child are not input."""
+        for byte in data:
+            result, _ = self._response_filter.feed(byte)
+            if result in (FilterResult.PASS, FilterResult.REJECT):
+                self.input_pending = byte not in b"\r\n\x03"
 
     def feed(self, data: bytes) -> None:
         """Feed one chunk of raw pty output to the emulator. The decoder

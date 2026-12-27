@@ -89,6 +89,9 @@ SKILL_TRUNCATION_HINT = (
     "that the skill is too long instead of guessing what it says."
 )
 
+# Ctrl-E, a space, and Ctrl-U (docs/Execution.md §3).
+_CLEAR_LINE = b"\x05 \x15"
+
 _LABEL_MAX_CHARS = 200
 _ERROR_MAX_CHARS = 400
 
@@ -229,6 +232,7 @@ class Executor:
         relay's execution task; user Ctrl-C arrives as task cancellation."""
         fd = self._stdout_fd
         stream = _StreamingFinal(fd)
+        answered = False
         self._nudge_pending = True
         self._typed = False
         self._declines = 0
@@ -256,6 +260,7 @@ class Executor:
                             fd, Mark.PROBLEM, "Error: empty response from the LLM",
                             start=fresh_line(fd),
                         )
+                    answered = stream.started
                     stream.close()
                     return
                 # Text alongside tool calls (the model narrating before a
@@ -296,7 +301,7 @@ class Executor:
             # The pty (or the whole session) may already be gone when we
             # get here through cancellation at EOF.
             with contextlib.suppress(OSError):
-                self._write_to_pty(b"\n")
+                self.restore_prompt(answered)
             self._last_mark = self._screen.mark()
             self._llm.finish_query()
 
@@ -307,8 +312,31 @@ class Executor:
             return
         self._nudge_pending = False
         self._screen.shell_state = ShellState.INIT
-        self._write_to_pty(b"\n")
+        self._press_enter()
         await self._wait_finish()
+
+    def restore_prompt(self, answered: bool = False) -> None:
+        """Leave the user at a fresh prompt, unless Enter could answer a
+        question or reach a program (docs/Execution.md §3). answered: the
+        execution ended with a final answer."""
+        state = self._screen.shell_state
+        at_prompt = state is ShellState.READY or (
+            answered and self._typed and state is ShellState.INIT
+        )
+        if at_prompt and not self._screen.full_screen:
+            self._press_enter()
+        else:
+            write_all(self._stdout_fd, fresh_line(self._stdout_fd).encode())
+
+    def _press_enter(self) -> None:
+        """Have the shell show a new prompt, without running text left on
+        its command line."""
+        if self._screen.input_pending:
+            # The shell redraws the line it clears, relative to the cursor;
+            # keep that away from the text expecto has drawn.
+            write_all(self._stdout_fd, b"\r\n")
+            self._write_to_pty(_CLEAR_LINE)
+        self._write_to_pty(b"\n")
 
     def _new_output_since_last(self) -> str | None:
         """Terminal output produced since the previous execution ended

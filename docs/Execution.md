@@ -20,15 +20,23 @@ See `Skills.md` for `load_skill` and `MCP.md` for MCP tools.
 
 `type_interval_ms` makes typing visible key by key. expecto always writes a special key in one piece, because a program would read the ESC at the start of `<Up>`, for example, as the Esc key. Typing time does not count toward `settle_timeout_ms`.
 
-## 3. Prompt nudge
+## 3. Prompts before and after an execution
 
-The query is drawn on the shell's prompt line (`Terminal.md`), so a command typed right away would follow the query text instead of a prompt. expecto sends a newline before the first `run_command` of an execution to get a fresh prompt.
+The query is drawn on the shell's prompt line (`Terminal.md`), so a command typed right away would follow the query text instead of a prompt. expecto sends Enter before the first `run_command` of an execution to get a fresh prompt (the nudge).
 
-expecto does not send this newline when the user submits the query: the terminal may show a full-screen program that a newline could damage, and the LLM must first see the terminal as it is. Once the LLM calls `send_keys`, expecto no longer sends the newline in this execution, because the LLM is then driving the program on the terminal.
+expecto does not send it when the user submits the query: the terminal may show a full-screen program that Enter could damage, and the LLM must first see the terminal as it is. Once the LLM calls `send_keys`, expecto no longer sends it in this execution, because the LLM is then driving the program on the terminal.
 
-This newline submits any input the user left on the line, which may fail. Clearing the line with Ctrl-U first is worse, because bash and fish then repaint over part of the query text.
+At the end of an execution, expecto sends Enter once more to leave the user at a fresh prompt. Enter could also accept the default of a question such as `[confirm]`, so expecto sends it only in these cases, depending on the shell state (§4), and never to a full-screen program:
 
-expecto ends every execution with one more newline to leave the user at a fresh prompt. This newline is unconditional, so a full-screen program that is still open receives it.
+| shell state | Enter at the end |
+|:--|:--|
+| `READY` | always |
+| `INIT` | only if expecto typed something and the LLM gave a final answer: the LLM is unlikely to finish while a question is open |
+| `RUNNING` | never |
+
+A network device therefore shows no new prompt after an answer for which expecto typed nothing. The user may have asked about a question that is waiting on the screen, and expecto cannot tell it from a prompt.
+
+Before either Enter, expecto deletes any text left on the command line, so that Enter does not run it. The text may come from the user or from `send_keys`. expecto does this with Ctrl-E, a space, and Ctrl-U: in bash, Ctrl-U deletes only what is before the cursor and rings the bell if there is nothing to delete. When the last key sent to the child was Enter or Ctrl-C, the line is empty, and expecto sends only Enter.
 
 ## 4. Completion detection
 
@@ -90,7 +98,7 @@ The cut keeps the beginning and the end, where the first errors and final state 
 
 ## 6. Interrupts
 
-Ctrl-C cancels the execution at any point, including during a confirmation, restores the display, and shows `● interrupted`. If the execution has typed a command or keys, Ctrl-C also goes to the child. expecto cannot always tell whether a command is still running (§4), and Ctrl-C at an idle shell prompt is harmless. If the execution only used `wait`, the command is the user's own, so expecto leaves it running.
+Ctrl-C cancels the execution at any point, including during a confirmation, restores the display, and shows `● interrupted`. If the execution has typed a command or keys, Ctrl-C also goes to the child, which then shows a prompt itself. expecto cannot always tell whether a command is still running (§4), and Ctrl-C at an idle shell prompt is harmless. If the execution only used `wait`, the command is the user's own, so expecto leaves it running.
 
 expecto discards all other keys pressed during an execution, except responses to a confirmation (`Safeguard.md` and `Skills.md`).
 

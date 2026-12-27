@@ -364,9 +364,9 @@ async def make_harness(
 
         def write_to_pty(data: bytes) -> None:
             pty_written.append(data)
+            screen.record_input(data)
             # A real child answers an injected command with its output and
-            # a prompt; a bare newline is only the prompt nudge, or the one
-            # that ends an execution.
+            # a prompt; a bare newline only asks for a prompt.
             if data == b"\n":
                 if prompts:
                     harness.child_writes(b"\r\n$ ")
@@ -455,7 +455,7 @@ class TestExecution:
         harness.start("say hello")
         await harness.wait_done()
 
-        assert harness.pty_written == [b"\n"]  # no command: no prompt nudge
+        assert harness.pty_written == []
         assert _framed("task complete") in harness.output()
 
     async def test_empty_final_text(self, make_harness: MakeHarness) -> None:
@@ -465,7 +465,7 @@ class TestExecution:
         harness.start("do something")
         await harness.wait_done()
 
-        assert harness.pty_written == [b"\n"]
+        assert harness.pty_written == []
         assert "! Error: empty response from the LLM".encode() in harness.output()
 
     async def test_two_steps(self, make_harness: MakeHarness) -> None:
@@ -582,7 +582,7 @@ class TestExecution:
         harness.start("press it")
         await harness.wait_done()
 
-        assert harness.pty_written == [b"\n"]  # no command: no prompt nudge
+        assert harness.pty_written == []
         _, output = fake_llm.tool_outputs[0]
         assert output.startswith("Error:")
         assert "NoSuchKey" in output
@@ -644,7 +644,7 @@ class TestExecution:
         harness.user_types(b"\x03")
         await harness.wait_done()
 
-        assert harness.pty_written == [b"\n"]  # no command was injected
+        assert harness.pty_written == []
         assert fake_llm.was_cancelled  # the in-flight call was truly cancelled
         assert "● \x1b[90minterrupted".encode() in harness.output()
 
@@ -765,8 +765,7 @@ class TestExecution:
         harness.start("do something")
         await harness.wait_done()
 
-        # No command was written to the pty, only the nudge and trailing newline.
-        assert harness.pty_written == [b"\n"]
+        assert harness.pty_written == []
 
         call_id, output = fake_llm.tool_outputs[0]
         assert call_id == "call_1"
@@ -1093,7 +1092,7 @@ class TestLoadSkill:
         call_id, output = fake_llm.tool_outputs[0]
         assert call_id == "call_1"
         assert "1. show bgp summary" in output
-        assert harness.pty_written == [b"\n"]
+        assert harness.pty_written == []
         assert "▸ skill: bgp\x1b[0m".encode() in harness.output()
 
     async def test_bundled_file_is_read_locally(
@@ -1119,7 +1118,7 @@ class TestLoadSkill:
 
         _, output = fake_llm.tool_outputs[0]
         assert "confirm the peer address" in output
-        assert harness.pty_written == [b"\n"]
+        assert harness.pty_written == []
         assert "▸ skill: bgp/checklist.md".encode() in harness.output()
 
     async def test_unreadable_bundled_file_lists_what_exists(
@@ -1389,8 +1388,7 @@ class TestMCPToolCalls:
 
         assert mcp.calls == [("mcp__DOCS__search", {"query": "bgp"})]
         assert fake_llm.tool_outputs == [("call_1", "RFC 4271")]
-        # No command was injected: only the prompt nudge and final newline.
-        assert harness.pty_written == [b"\n"]
+        assert harness.pty_written == []
         out = harness.output()
         assert "▸ mcp: DOCS.search".encode() in out
         assert _framed("found it") in out
@@ -1529,6 +1527,92 @@ class TestToolOutputTruncation:
         assert result.endswith(MCP_TRUNCATION_HINT)
 
 
+class TestPrompt:
+    """What the child receives around the commands of an execution."""
+
+    READY = b"\x1b[?2004h$ "
+    CLEAR = b"\x05 \x15"
+
+    async def _answer(
+        self, make_harness: MakeHarness, terminal: bytes, typed: bytes = b"\r",
+        *steps: StepResult,
+    ) -> Harness:
+        """Run an execution on a terminal that shows the given output and
+        into which the user has typed."""
+        harness = await make_harness(
+            FakeLLMClient(results=[*steps, _final_result("done")]), prompts=False,
+            settle_timeout_ms=50,
+        )
+        harness.screen.feed(terminal)
+        harness.screen.record_input(typed)
+        harness.start("go")
+        await harness.wait_done()
+        return harness
+
+    async def test_answer_at_a_shell_prompt(self, make_harness: MakeHarness) -> None:
+        harness = await self._answer(make_harness, self.READY)
+        assert harness.pty_written == [b"\n"]
+
+    async def test_text_left_on_the_line_does_not_run(
+        self, make_harness: MakeHarness,
+    ) -> None:
+        harness = await self._answer(make_harness, self.READY + b"rm x", b"x")
+        assert harness.pty_written == [self.CLEAR, b"\n"]
+
+    async def test_text_left_on_the_line_does_not_run_before_a_command(
+        self, make_harness: MakeHarness,
+    ) -> None:
+        harness = await self._answer(
+            make_harness, self.READY + b"rm x", b"x", _cmd_result(1, "ls"),
+        )
+        assert harness.pty_written == [self.CLEAR, b"\n", b"ls\n", b"\n"]
+
+    async def test_keys_without_enter_do_not_run(
+        self, make_harness: MakeHarness,
+    ) -> None:
+        harness = await self._answer(
+            make_harness, self.READY, b"\r", _keys_result(1, "rm x"),
+        )
+        assert harness.pty_written == [b"rm x", self.CLEAR, b"\n"]
+
+    @pytest.mark.parametrize("terminal", [
+        b"Proceed with reload? [confirm]",
+        b"\x1b[?2004lContinue? [Y/n] ",
+        b"\x1b[?2004h\x1b[?1049h",
+    ])
+    async def test_answer_elsewhere_sends_nothing(
+        self, make_harness: MakeHarness, terminal: bytes,
+    ) -> None:
+        harness = await self._answer(make_harness, terminal)
+        assert harness.pty_written == []
+        assert harness.output().endswith(b"\r")  # what follows gets its own line
+
+    @pytest.mark.parametrize(("output", "end"), [
+        (b"up\r\nrouter# ", [b"\n"]),
+        (b"\x1b[?2004lContinue? [Y/n] ", []),
+        (b"\x1b[?1049h", []),
+    ])
+    async def test_after_a_command(
+        self, make_harness: MakeHarness, output: bytes, end: list[bytes],
+    ) -> None:
+        harness = await make_harness(
+            FixedOutputLLM([_cmd_result(1, "cmd"), _final_result("done")], output),
+            settle_timeout_ms=50,
+        )
+        harness.start("go")
+        await harness.wait_done()
+        assert harness.pty_written == [b"\n", b"cmd\n", *end]
+
+    async def test_error_after_a_command_sends_nothing(
+        self, make_harness: MakeHarness,
+    ) -> None:
+        # The second step has no result, which raises an error.
+        harness = await make_harness(FakeLLMClient(results=[_cmd_result(1, "cmd")]))
+        harness.start("go")
+        await harness.wait_done()
+        assert harness.pty_written == [b"\n", b"cmd\n"]
+
+
 class TestRunCommandReview:
     async def test_approved_with_y_runs(self, make_harness: MakeHarness) -> None:
         fake_llm = FakeLLMClient(results=[
@@ -1564,7 +1648,7 @@ class TestRunCommandReview:
         harness.user_types(b"n")
         await harness.wait_done()
 
-        assert harness.pty_written == [b"\n"]
+        assert harness.pty_written == []
         assert fake_llm.step_count == 2
         assert fake_llm.tool_outputs[0][0] == "call_1"
         assert "user declined" in fake_llm.tool_outputs[0][1]
@@ -1645,7 +1729,7 @@ class TestRunCommandReview:
         harness = await make_harness(fake_llm, judge=judge)
         harness.start("list")
         await harness.wait_done()
-        assert harness.pty_written == [b"\n"]
+        assert harness.pty_written == []
         assert judge.reviews == []
         assert "control character U+0009" in fake_llm.tool_outputs[0][1]
         assert "empty" in fake_llm.tool_outputs[1][1]
@@ -1660,7 +1744,7 @@ class TestRunCommandReview:
         harness.user_types(b"\x03")
         await harness.wait_done()
 
-        assert harness.pty_written == [b"\n"]
+        assert harness.pty_written == []
         assert "● \x1b[90minterrupted".encode() in harness.output()
         assert "interrupted" in fake_llm.tool_outputs[0][1]
         assert judge.events[-1] == "command interrupted by the user before it was typed"
@@ -1795,7 +1879,7 @@ class TestRunCommandResult:
         await _until(lambda: b"sleep 100\n" in harness.pty_written)
         harness.user_types(b"\x03")
         await harness.wait_done()
-        assert harness.pty_written == [b"\n", b"sleep 100\n", b"\x03", b"\n"]
+        assert harness.pty_written == [b"\n", b"sleep 100\n", b"\x03"]
         assert judge.events[-1] == "command interrupted by the user"
 
 
@@ -1862,7 +1946,7 @@ class TestWait:
         await asyncio.sleep(0.05)
         harness.user_types(b"\x03")
         await harness.wait_done()
-        assert harness.pty_written == [b"\n"]
+        assert harness.pty_written == []
         assert "The user interrupted the task." in fake_llm.tool_outputs[0][1]
 
 

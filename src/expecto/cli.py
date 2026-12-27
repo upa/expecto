@@ -209,6 +209,7 @@ def main(argv: list[str] | None = None) -> None:
     def write_to_pty(data: bytes) -> None:
         assert pty_mgr.master_fd is not None
         write_all(pty_mgr.master_fd, data)
+        screen_buffer.record_input(data)
 
     # on_query_submit closes over objects that are created below; they
     # exist before any input can arrive.
@@ -270,7 +271,7 @@ def main(argv: list[str] | None = None) -> None:
 
     slash_commands = SlashCommandRunner(
         builtin_commands(config, llm_client, judge, mcp_manager, skills),
-        write_to_pty=write_to_pty,
+        restore_prompt=executor.restore_prompt,
         stdout_fd=stdout_fd,
         relay=relay,
     )

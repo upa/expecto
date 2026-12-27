@@ -7,7 +7,7 @@ import sys
 from typing import IO, TYPE_CHECKING
 
 from expecto.fdio import write_all
-from expecto.style import Mark, one_line, show
+from expecto.style import Mark, fresh_line, one_line, show
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine, Iterator
@@ -137,7 +137,7 @@ class IORelay:
             show(
                 self._stdout_fd, Mark.PROBLEM,
                 f"Error: {type(exc).__name__}: {one_line(str(exc), _ERROR_MAX_CHARS)}",
-                end="\r\n",
+                start=fresh_line(self._stdout_fd), end="\r\n",
             )
 
     # --- fd callbacks ---

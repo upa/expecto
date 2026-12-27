@@ -55,7 +55,7 @@ Passwords typed without echo do not appear on the screen, so they do not reach t
 
 - Screen text, queries, and MCP results go unmasked to the LLM and the `--log-file` log, including any password, key, or token in them.
 - Captured text makes secrets hard to recognize: line wrapping splits long tokens, truncation can cut one in half, and an encoded secret (base64, for example) matches no known form. No masking can be complete.
-- During an execution, the user's keystrokes never reach the child, so the user cannot answer a password prompt. The newline that ends the execution then submits an empty password.
+- During an execution, the user's keystrokes never reach the child, so the user cannot answer a password prompt.
 - Disabled echo on the local pty reveals a password prompt of a local program, but not one on the far side of `ssh`.
 
 ## 6. Accepted limitations

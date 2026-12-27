@@ -166,7 +166,7 @@ A cache hit needs an identical prefix (`Conversation.md`), which here includes t
 
 ## 8. Confirmation
 
-While the judge works, expecto shows only a spinner. It then types a `readonly` command without showing it first. For any other level, it shows the command below the current line, with the level, the reason, and the keys to answer with. Nothing is typed before approval, because a declined command left on the line would run with the newline that ends the execution (`Execution.md` §3).
+While the judge works, expecto shows only a spinner. It then types a `readonly` command without showing it first. For any other level, it shows the command below the current line, with the level, the reason, and the keys to answer with. Nothing is typed before approval, because a declined command left on the line would combine with whatever is typed next.
 
 All of this stays on the screen whatever the user decides, as a record of what was asked and answered. An approved command is therefore typed below it. If the nudge (`Execution.md` §3) is still due, it provides a fresh prompt there. Otherwise, expecto only moves the user's cursor to the next line, so the command appears without a prompt. The cursor keeps its column, because fish redraws its command line relative to it. Sending another newline to the child would produce a prompt, but could also answer a question waiting for an answer, such as `[confirm]`.
 
