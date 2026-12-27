@@ -48,7 +48,7 @@ expecto shows the echo of an injected command in its own color. The color goes o
 
 While showing the spinner, a confirmation, or the final answer, expecto stops reading the child's output so the two cannot mix. The output waits in the kernel, and the child blocks if the buffer fills; an in-memory buffer would need a size limit and a flush policy.
 
-expecto erases the spinner before it shows anything else. It never erases streamed text, which may have scrolled the screen and made the saved cursor position unreliable. An interrupted answer therefore stays on the screen.
+expecto erases the spinner before it shows anything else, but only its own cell, because a full-screen program has text below the cursor. It never erases streamed text, which may have scrolled the screen and made the saved cursor position unreliable. An interrupted answer therefore stays on the screen.
 
 ## 6. expecto's own messages
 

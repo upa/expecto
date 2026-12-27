@@ -56,7 +56,7 @@ class Terminal:
         os.close(self.fd)
         self.fd = -1
         with open(self._read_fd, "rb", closefd=False) as f:
-            spinning, _, shown = f.read().decode().rpartition("\x1b8\x1b[J")
+            spinning, _, shown = f.read().decode().rpartition("\x1b8\x1b[X")
         assert "⠋" in spinning
         assert shown.startswith("\r\n")
         assert shown.endswith("\x1b[0m")

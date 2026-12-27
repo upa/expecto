@@ -162,4 +162,4 @@ async def spinner(
         with contextlib.suppress(asyncio.CancelledError):
             await task
         if not overwritten():
-            write_all(fd, b"\x1b8\x1b[J")
+            write_all(fd, b"\x1b8\x1b[X")

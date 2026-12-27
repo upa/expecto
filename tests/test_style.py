@@ -19,6 +19,7 @@ from expecto.style import (
     set_colors,
     sgr,
     show,
+    spinner,
     terminal_columns,
 )
 
@@ -92,3 +93,15 @@ class TestShow:
         pyte.Stream(screen).feed(before + os.read(master, 4096).decode())
         assert screen.display[row].rstrip() == "● done"
         assert not "".join(screen.display[row + 1 :]).strip()
+
+class TestSpinner:
+    async def test_erases_only_its_own_cell(self) -> None:
+        read_fd, write_fd = os.pipe()
+        async with spinner(write_fd):
+            pass
+        os.close(write_fd)
+        with open(read_fd, "rb") as f:
+            output = f.read().decode()
+        screen = pyte.Screen(20, 3)
+        pyte.Stream(screen).feed("\x1b[2;1Hline 2\r\nline 3\x1b[1;1H" + output)
+        assert [row.rstrip() for row in screen.display] == ["", "line 2", "line 3"]
