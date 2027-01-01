@@ -399,7 +399,7 @@ class TestMCP:
             "then tell me what it returned.",
         )
         # The dispatch is announced on the terminal...
-        session.expect("▸ mcp: e2e.get_marker".encode(), timeout=LLM_TIMEOUT)
+        session.expect("» mcp: e2e.get_marker".encode(), timeout=LLM_TIMEOUT)
         # ...and the tool's result is recorded in the conversation (it is
         # never printed to the terminal by expecto itself, so this part
         # is asserted on the log).
@@ -431,7 +431,7 @@ class TestMCP:
             "Use the load_skill tool to load the skill named mcp:e2e:marker-skill, "
             "then follow its instructions.",
         )
-        session.expect("▸ skill: mcp:e2e:marker-skill".encode(), timeout=LLM_TIMEOUT)
+        session.expect("» skill: mcp:e2e:marker-skill".encode(), timeout=LLM_TIMEOUT)
         session.expect(b"Load? [y/N/v]")
         session.drain(0.5)  # keys right after the question are ignored
         session.send(b"v")
@@ -468,7 +468,7 @@ class TestSkills:
             "then follow its instructions.",
         )
         # The dispatch is announced on the terminal...
-        session.expect("▸ skill: e2e-skill".encode(), timeout=LLM_TIMEOUT)
+        session.expect("» skill: e2e-skill".encode(), timeout=LLM_TIMEOUT)
         # ...and following the loaded instructions runs the command.
         session.expect(b"\rSKILL_MARKER_777", timeout=LLM_TIMEOUT)
 
