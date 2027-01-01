@@ -95,14 +95,15 @@ def _visible(text: str) -> str:
     return "".join(f"\\u{ord(ch):04x}" if is_hidden(ch) else ch for ch in text)
 
 
-def _rows(text: str, cols: int) -> int:
-    """Rows that text occupies when written from the left margin."""
-    rows, col = 1, 0
+def _wrap(text: str, cols: int) -> list[str]:
+    """The rows that text occupies when written from the left margin."""
+    rows, col = [""], 0
     for ch in text:
         width = display_width(ch)
         if col + width > cols:
-            rows += 1
+            rows.append("")
             col = 0
+        rows[-1] += ch
         col += width
     return rows
 
@@ -113,27 +114,61 @@ def _answer(key: bytes, enter: bytes) -> bytes:
 
 @dataclass(frozen=True)
 class _Line:
-    """A line with the color of a mark, or of plain text."""
+    """A line in parts, each a role of Colors and its text."""
 
-    text: str
-    mark: Mark | None = None
+    parts: tuple[tuple[str, str], ...]
+
+    @property
+    def text(self) -> str:
+        return "".join(text for _, text in self.parts)
 
 
-def _marked(mark: Mark, text: str) -> _Line:
-    return _Line(f"{mark} {text}", mark)
+def _line(text: str, role: str = "text") -> _Line:
+    return _Line(((role, text),))
+
+
+def _risk_line(text: str, level: str = "", reason: str = "") -> _Line:
+    """Only the mark and the risk level stand out."""
+    mark = (Mark.RISK.role, f"{Mark.RISK} ")
+    return _Line((mark, ("text", text), (level or "text", level), ("text", reason)))
 
 
 def _write_lines(fd: int, lines: list[_Line], control: str = "") -> None:
     text = "\r\n".join(
-        (sgr() if line.mark is None else line.mark.sgr) + line.text for line in lines
+        "".join(sgr(role) + text for role, text in line.parts if text) for line in lines
     )
     write_all(fd, f"{control}{text}\x1b[0m".encode())
+
+
+def _boxed(command: str, cols: int) -> list[_Line]:
+    """A command in a box. The mark tells its lines from wrapped rows."""
+    mark = f"{Mark.ACTION} "
+    inner = max(cols - len("│ ") - len(mark) - len(" │"), 2)
+    rows = [
+        (" " * len(mark) if index else mark, row)
+        for line in command.split("\n")
+        for index, row in enumerate(_wrap(_visible(line), inner))
+    ]
+    width = max(display_width(row) for _, row in rows)
+    rule = "─" * (len(mark) + width + 2)
+    return [
+        _line(f"┌{rule}┐"),
+        *(
+            _Line((
+                ("text", "│ "),
+                (Mark.ACTION.role, lead + row),
+                ("text", " " * (width - display_width(row)) + " │"),
+            ))
+            for lead, row in rows
+        ),
+        _line(f"└{rule}┘"),
+    ]
 
 
 def _skill_lines(text: str) -> list[_Line]:
     """The whole SKILL.md, as shown."""
     return [
-        _Line(_visible(line.expandtabs(4)))
+        _line(_visible(line.expandtabs(4)))
         for line in text.strip().replace("\r\n", "\n").split("\n")
     ]
 
@@ -150,26 +185,24 @@ class _CommandPreview:
 
     def __init__(self, stdout_fd: int, command: str) -> None:
         self._stdout_fd = stdout_fd
-        first, *rest = command.split("\n")
-        self._lines: list[_Line] = [
-            _marked(Mark.ACTION, _visible(first)),
-            *(_Line("  " + _visible(line), Mark.ACTION) for line in rest),
-        ]
+        self._command = command
         self._last_line = ""
 
     def fits(self, footer: list[_Line]) -> bool:
         """Whether the whole command and this footer show at once."""
         screen_rows, cols = terminal_size(self._stdout_fd)
-        return sum(_rows(line.text, cols) for line in self._lines + footer) <= screen_rows
+        lines = _boxed(self._command, cols) + footer
+        return sum(len(_wrap(line.text, cols)) for line in lines) <= screen_rows
 
     def draw(self, footer: list[_Line]) -> None:
-        _write_lines(self._stdout_fd, self._lines + footer, control="\r\n\x1b[J")
+        lines = _boxed(self._command, terminal_size(self._stdout_fd)[1]) + footer
+        _write_lines(self._stdout_fd, lines, control="\r\n\x1b[J")
         self._last_line = footer[-1].text
 
     def replace_last_line(self, line: str) -> None:
-        up = _rows(self._last_line, terminal_size(self._stdout_fd)[1]) - 1
+        up = len(_wrap(self._last_line, terminal_size(self._stdout_fd)[1])) - 1
         control = "\r" + (f"\x1b[{up}A" if up else "") + "\x1b[J"
-        _write_lines(self._stdout_fd, [_Line(line)], control)
+        _write_lines(self._stdout_fd, [_line(line)], control)
         self._last_line = line
 
     def end_line(self) -> None:
@@ -248,7 +281,10 @@ class Safeguard:
                 )
         except JudgeError as exc:
             cause = one_line(str(exc), _ERROR_MAX_CHARS)
-            problem = f"Error: Failed to assess the risk level ({cause})"
+            note = _line(
+                f"{Mark.PROBLEM} Error: Failed to assess the risk level ({cause})",
+                Mark.PROBLEM.role,
+            )
             needs_yes = True
         else:
             risk: RiskLevel = stricter(
@@ -257,19 +293,19 @@ class Safeguard:
             if risk == "readonly":
                 return Decision.RUN_UNSHOWN
             reason = one_line(review.reason, _REASON_MAX_CHARS)
-            problem = f"Risk: {risk}" + (f" - {reason}" if reason else "")
+            note = _risk_line("Risk: ", risk, f" - {reason}" if reason else "")
             needs_yes = RISK_LEVELS.index(risk) >= RISK_LEVELS.index(level)
             if needs_yes and risk == "unknown" and keys is None and "\n" not in text:
                 storable = text
                 needs_yes = not self._approvals.allows(text)
-        notes = [_marked(Mark.PROBLEM, problem)]
+        notes = [note]
         if matched is not None:
             pattern = one_line(matched, _REASON_MAX_CHARS)
-            notes.append(_marked(Mark.PROBLEM, f"Matched dangerous pattern: {pattern}"))
+            notes.append(_risk_line(f"Matched dangerous pattern: {pattern}"))
 
         # A command too long to be shown at once needs an answer.
-        countdown = _Line(self._countdown_line(self._confirm_delay_s))
-        if not preview.fits([*notes, _Line(""), countdown]):
+        countdown = _line(self._countdown_line(self._confirm_delay_s))
+        if not preview.fits([*notes, _line(""), countdown]):
             needs_yes = True
         return await self._confirm(preview, notes, needs_yes, storable)
 
@@ -297,12 +333,12 @@ class Safeguard:
             if storable is not None:
                 answers = (b"y", b"n", b"s", b"a")
                 question = "Approve? [y/N/s/a] (s: allow this session, a: always allow) "
-            preview.draw([*notes, _Line(""), _Line(question)])
+            preview.draw([*notes, _line(""), _line(question)])
             await asyncio.sleep(KEY_GUARD_S)
             answer = await self._next_answer(answers, enter=b"n")
         if answer is None:
             return Decision.RUN
-        _write_lines(self._stdout_fd, [_Line(answer.decode())])
+        _write_lines(self._stdout_fd, [_line(answer.decode())])
         if storable is not None and answer in (b"s", b"a"):
             self._store_approval(storable, permanently=answer == b"a")
         return Decision.DECLINE if answer == b"n" else Decision.RUN
@@ -314,8 +350,8 @@ class Safeguard:
         or None when the delay is over without one."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._confirm_delay_s
-        countdown = _Line(self._countdown_line(self._confirm_delay_s))
-        preview.draw([*notes, _Line(""), countdown])
+        countdown = _line(self._countdown_line(self._confirm_delay_s))
+        preview.draw([*notes, _line(""), countdown])
         await asyncio.sleep(min(KEY_GUARD_S, self._confirm_delay_s))
         while (remaining := deadline - loop.time()) > 0:
             preview.replace_last_line(self._countdown_line(remaining))
@@ -354,34 +390,33 @@ class Safeguard:
         if allowed == skill.content:
             return True
         lines = [
-            _Line(f"  {skill.description}"),
-            _marked(
-                Mark.PROBLEM,
+            _line(f"  {skill.description}"),
+            _risk_line(
                 f"From the MCP server {skill.ref.server}. "
                 "It can make the agent run commands",
             ),
         ]
         if allowed is not None:
-            lines.append(_marked(Mark.PROBLEM, "It has changed since you allowed it"))
+            lines.append(_risk_line("It has changed since you allowed it"))
         question = "Load? [y/N/v] (v: view the whole skill) "
         fd = self._stdout_fd
         with self._relay.pty_held():
             try:
-                _write_lines(fd, [*lines, _Line(""), _Line(question)])
+                _write_lines(fd, [*lines, _line(""), _line(question)])
                 await asyncio.sleep(KEY_GUARD_S)
                 answer = await self._next_answer((b"y", b"n", b"v"), enter=b"n")
                 if answer == b"v":
-                    _write_lines(fd, [_Line("v"), _Line("")])
+                    _write_lines(fd, [_line("v"), _line("")])
                     async with spinner(fd):
                         text = await read()
                     _write_lines(fd, _skill_lines(text))
                     if skill.files:
                         files = _other_files(skill.files)
                         show(fd, Mark.NOTICE, files, start="\r\n\r\n")
-                    _write_lines(fd, [_Line(""), _Line(""), _Line("Load? [y/N] ")])
+                    _write_lines(fd, [_line(""), _line(""), _line("Load? [y/N] ")])
                     await asyncio.sleep(KEY_GUARD_S)
                     answer = await self._next_answer((b"y", b"n"), enter=b"n")
-                _write_lines(fd, [_Line(answer.decode())])
+                _write_lines(fd, [_line(answer.decode())])
             finally:
                 write_all(fd, b"\r\n")
         if answer == b"n":

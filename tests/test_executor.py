@@ -1095,7 +1095,7 @@ class TestLoadSkill:
         assert call_id == "call_1"
         assert "1. show bgp summary" in output
         assert harness.pty_written == []
-        assert "▸ skill: bgp\x1b[0m".encode() in harness.output()
+        assert "» skill: bgp\x1b[0m".encode() in harness.output()
 
     async def test_bundled_file_is_read_locally(
         self, make_harness: MakeHarness, tmp_path: Path,
@@ -1121,7 +1121,7 @@ class TestLoadSkill:
         _, output = fake_llm.tool_outputs[0]
         assert "confirm the peer address" in output
         assert harness.pty_written == []
-        assert "▸ skill: bgp/checklist.md".encode() in harness.output()
+        assert "» skill: bgp/checklist.md".encode() in harness.output()
 
     async def test_unreadable_bundled_file_lists_what_exists(
         self, make_harness: MakeHarness, tmp_path: Path,
@@ -1212,8 +1212,8 @@ class TestLoadMCPSkill:
         assert "allowed-tools" not in body
         assert "30 days." in policy
         assert body.count('MCP server "docs"') == policy.count('MCP server "docs"') == 1
-        assert "▸ skill: mcp:docs:refunds\x1b" in shown
-        assert "▸ skill: mcp:docs:refunds/policy.md" in shown
+        assert "» skill: mcp:docs:refunds\x1b" in shown
+        assert "» skill: mcp:docs:refunds/policy.md" in shown
         assert judge.events == ["goal go", "load_skill mcp:docs:refunds"]
 
     async def test_declined(self, make_harness: MakeHarness) -> None:
@@ -1392,7 +1392,7 @@ class TestMCPToolCalls:
         assert fake_llm.tool_outputs == [("call_1", "RFC 4271")]
         assert harness.pty_written == []
         out = harness.output()
-        assert "▸ mcp: DOCS.search".encode() in out
+        assert "» mcp: DOCS.search".encode() in out
         assert _framed("found it") in out
 
     async def test_without_a_server_the_call_is_answered_with_an_error(

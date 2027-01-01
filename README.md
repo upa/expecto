@@ -83,8 +83,10 @@ risk of those inputs by the agent, and `expecto` asks for your
 approval depending on the result.
 
 ```
-▸ sudo systemctl restart sshd
-! Risk: mutating - restarts sshd; new connections fail for a moment
+┌───────────────────────────────┐
+│ » sudo systemctl restart sshd │
+└───────────────────────────────┘
+▲ Risk: mutating - restarts sshd; new connections fail for a moment
 
 Approve? [Y/n/space] (space: pause). Runs in 10s
 ```
@@ -141,9 +143,13 @@ text = "bright-black"           # the agent's answers, the commands it types, an
 query = "blue"                  # your query
 slash_command = "cyan"          # a command such as /model
 code = "cyan"                   # `code` in the agent's answers
-action = "yellow"               # ▸ what the agent is about to do
+action = "yellow"               # » what the agent is about to do
 notice = "green"                # the ● in notices and results (the rest uses the "text" color)
-problem = "red"                 # ! risks, warnings and errors
+problem = "red"                 # ! warnings and errors
+risk = "red"                    # the ▲ in "▲ Risk: ..."
+mutating = "yellow"             # the risk level that follows
+unknown = "magenta"
+destructive = "red"
 
 [agent]
 agents_md_file = ""             # your instructions to the agent (empty: ~/.expecto/AGENTS.md)

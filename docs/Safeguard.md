@@ -94,14 +94,16 @@ What a key does depends on the program that receives it. `y` can restart a route
 
 ```
 router#
-▸ set interfaces et-0/0/0 description uplink
-! Risk: mutating - changes the candidate config; not active until commit
+┌──────────────────────────────────────────────┐
+│ » set interfaces et-0/0/0 description uplink │
+└──────────────────────────────────────────────┘
+▲ Risk: mutating - changes the candidate config; not active until commit
 
 Approve? [Y/n/space] (space: pause). Runs in  8s y
         set interfaces et-0/0/0 description uplink
 ```
 
-The confirmation appears below the current line and remains there as a record of what was asked and answered. An approved command is typed below it. For the first command of an execution, the shell shows a new prompt there ([Execution.md](Execution.md#enter-before-and-after-an-execution)). For later ones, expecto only moves the cursor of the user's terminal, because Enter might answer a question that the child is asking. Such a command appears without a prompt in front, as in the example. The cursor keeps its column, because a shell such as fish redraws its command line relative to it.
+The confirmation appears below the current line and remains there as a record of what was asked and answered. The box contains exactly what will be typed: `»` begins each line of the command, and a row without it continues the row above. An approved command is typed below it. For the first command of an execution, the shell shows a new prompt there ([Execution.md](Execution.md#enter-before-and-after-an-execution)). For later ones, expecto only moves the cursor of the user's terminal, because Enter might answer a question that the child is asking. Such a command appears without a prompt in front, as in the example. The cursor keeps its column, because a shell such as fish redraws its command line relative to it.
 
 These rules guard against approving something by accident:
 

@@ -120,9 +120,11 @@ class Session:
             lines.pop()
         return lines
 
-    def color(self, row: int) -> str:
-        """The color of the last character of the row."""
-        return self._user.buffer[row][len(self.screen()[row]) - 1].fg
+    def color(self, row: int, text: str = "") -> str:
+        """The color of the last character of the row, or of the text in it."""
+        line = self.screen()[row]
+        column = line.index(text) if text else len(line) - 1
+        return self._user.buffer[row][column].fg
 
     def cursor(self) -> tuple[int, int]:
         self.screen()
@@ -182,7 +184,7 @@ class TestLevels:
         session.judge.risk = risk
         task = _start(session.safeguard(confirm_level=level), "cmd")
         await session.shows(shown)
-        assert f"! Risk: {risk} - because" in session.screen()
+        assert f"▲ Risk: {risk} - because" in session.screen()
         session.key(b"n")
         assert await task is Decision.DECLINE
 
@@ -200,7 +202,13 @@ class TestLevels:
         await asyncio.sleep(0.05)
         assert session.screen() == ["$ ⠋"]
         await session.shows("Runs in")
-        assert session.screen()[:3] == ["$", "▸ touch x", "! Risk: mutating - because"]
+        assert session.screen()[:5] == [
+            "$",
+            "┌───────────┐",
+            "│ » touch x │",
+            "└───────────┘",
+            "▲ Risk: mutating - because",
+        ]
         session.key(b"n")
         assert await task is Decision.DECLINE
 
@@ -208,8 +216,8 @@ class TestLevels:
         task = _start(session.safeguard("destructive"), "ls\nwrite erase")
         await session.shows("[y/N")
         screen = "\n".join(session.screen())
-        assert "! Risk: destructive - because" in screen
-        assert "! Matched dangerous pattern:" in screen
+        assert "▲ Risk: destructive - because" in screen
+        assert "▲ Matched dangerous pattern:" in screen
         session.key(b"y")
         assert await task is Decision.RUN
 
@@ -220,8 +228,8 @@ class TestLevels:
         )
         await session.shows("[y/N]")
         screen = "\n".join(session.screen())
-        assert "▸ keys: write erase<CR>" in screen
-        assert "! Matched dangerous pattern:" in screen
+        assert "│ » keys: write erase<CR> │" in screen
+        assert "▲ Matched dangerous pattern:" in screen
         session.key(b"n")
         assert await task is Decision.DECLINE
 
@@ -234,7 +242,8 @@ class TestLevels:
         task = asyncio.create_task(session.safeguard().approve("y", [b"y"]))
         await session.shows("[y/N]")
         assert session.screen()[1:] == [
-            "▸ keys: y", "! Risk: destructive - because", "", "Approve? [y/N]",
+            "┌───────────┐", "│ » keys: y │", "└───────────┘",
+            "▲ Risk: destructive - because", "", "Approve? [y/N]",
         ]
         session.key(b"n")
         assert await task is Decision.DECLINE
@@ -284,14 +293,22 @@ class TestLevels:
         assert await task is Decision.RUN
 
 
-async def test_color_of_each_line(session: Session) -> None:
-    session.judge.risk = "destructive"
-    task = _start(session.safeguard(), "cat <<EOF\nEOF")
+@pytest.mark.parametrize(("risk", "color"), [
+    ("mutating", "brown"), ("unknown", "magenta"), ("destructive", "red"),
+])
+async def test_colors(session: Session, risk: RiskLevel, color: str) -> None:
+    session.judge.risk = risk
+    task = _start(session.safeguard("mutating"), "cat <<EOF\nEOF")
     await session.shows("[y/N")
     lines = session.screen()
+    assert lines[2:4] == ["│ » cat <<EOF │", "│ » EOF       │"]
+    assert lines[5] == f"▲ Risk: {risk} - because"
     colors = [session.color(row) for row, line in enumerate(lines) if line]
-    assert lines[1:4] == ["▸ cat <<EOF", "  EOF", "! Risk: destructive - because"]
-    assert colors == ["default", "brown", "brown", "red", "brightblack"]
+    assert colors == ["default"] + ["brightblack"] * 6
+    assert [session.color(2, text) for text in ("»", "cat")] == ["brown"] * 2
+    assert [session.color(5, text) for text in ("▲", "Risk", risk, "because")] == [
+        "red", "brightblack", color, "brightblack",
+    ]
     session.key(b"n")
     await task
 
@@ -441,10 +458,12 @@ class TestDrawing:
         await session.shows("Runs in")
         shown = [
             "$",
-            "▸ cat <<E",
-            "  x",
-            "  E",
-            "! Risk: mutating - two lines",
+            "┌───────────┐",
+            "│ » cat <<E │",
+            "│ » x       │",
+            "│ » E       │",
+            "└───────────┘",
+            "▲ Risk: mutating - two lines",
             "",
             "Approve? [Y/n/space] (space: pause). Run",
             "s in 60s",
@@ -454,7 +473,7 @@ class TestDrawing:
         await task
         assert session.screen() == [*shown[:-1], f"{shown[-1]} {echo}"]
         # What expecto writes after a decline goes on a line of its own.
-        assert session.cursor()[0] == (8 if echo == "n" else 7)
+        assert session.cursor()[0] == (10 if echo == "n" else 9)
 
     async def test_command_stays_when_interrupted(self, session: Session) -> None:
         session.judge.risk = "destructive"
@@ -489,6 +508,20 @@ class TestDrawing:
         session.key(b"n")
         await task
 
+    async def test_long_line_is_wrapped_in_the_box(self, session: Session) -> None:
+        session.judge.risk = "destructive"
+        task = _start(session.safeguard(), "echo " + "日本語" * 10 + "\nls")
+        await session.shows("[y/N")
+        assert session.screen()[1:6] == [
+            "┌" + "─" * 37 + "┐",
+            "│ » echo " + "日本語" * 4 + "日本 │",
+            "│   " + "語" + "日本語" * 5 + "  │",
+            "│ » ls" + " " * 32 + "│",
+            "└" + "─" * 37 + "┘",
+        ]
+        session.key(b"n")
+        await task
+
     async def test_too_long_for_the_screen_needs_y(self, session: Session) -> None:
         session.judge.risk = "mutating"
         command = "\n".join(f"set {i}" for i in range(20))
@@ -503,7 +536,7 @@ class TestDrawing:
         session.judge.risk = "destructive"
         task = _start(session.safeguard(), "rm \u202etxt.a")
         await session.shows("[y/N")
-        assert "▸ rm \\u202etxt.a" in session.screen()
+        assert "│ » rm \\u202etxt.a │" in session.screen()
         session.key(b"n")
         await task
 

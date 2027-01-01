@@ -51,12 +51,17 @@ class TestParseColor:
 def test_each_kind_of_text_has_its_color() -> None:
     def shown() -> list[str]:
         roles = ("text", "query", "slash_command", "code")
-        return [*map(sgr, roles), *(mark.sgr for mark in Mark)]
+        levels = ("mutating", "unknown", "destructive")
+        marks = (Mark.ACTION, Mark.NOTICE, Mark.PROBLEM, Mark.RISK)
+        return [*map(sgr, (*roles, *(mark.role for mark in marks), *levels))]
 
-    names = ("bright-black", "blue", "cyan", "cyan", "yellow", "green", "red")
+    names = (
+        "bright-black", "blue", "cyan", "cyan", "yellow", "green", "red",
+        "red", "yellow", "magenta", "red",
+    )
     assert shown() == [f"\x1b[{parse_color(name)}m" for name in names]
-    set_colors(Colors("1", "2", "3", "4", "5", "6", "7"))
-    assert shown() == [f"\x1b[{n}m" for n in range(1, 8)]
+    set_colors(Colors(*map(str, range(1, 12))))
+    assert shown() == [f"\x1b[{n}m" for n in range(1, 12)]
 
 
 class TestShow:

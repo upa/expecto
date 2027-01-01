@@ -30,6 +30,10 @@ class Colors:
     action: str = "33"  # yellow
     notice: str = "32"  # green
     problem: str = "31"  # red
+    risk: str = "31"  # red
+    mutating: str = "33"  # yellow
+    unknown: str = "35"  # magenta
+    destructive: str = "31"  # red
 
 
 # Set once at startup from config.toml's [color].
@@ -75,13 +79,15 @@ def sgr(role: str = "text") -> str:
 class Mark(StrEnum):
     """What a line of expecto's own begins with (docs/Terminal.md)."""
 
-    ACTION = "▸"  # what the agent is about to do
+    ACTION = "»"  # what the agent is about to do
     NOTICE = "●"  # a notice or a result
-    PROBLEM = "!"  # a risk, a warning, or an error
+    RISK = "▲"  # what to consider before approving
+    PROBLEM = "!"  # a warning or an error
 
     @property
-    def sgr(self) -> str:
-        return sgr(self.name.lower())
+    def role(self) -> str:
+        """Which of the Colors it has."""
+        return self.name.lower()
 
 
 def show(
@@ -89,7 +95,7 @@ def show(
 ) -> None:
     """Write text to the user's terminal, each line after the mark. The text
     has the color of the mark, except in a notice."""
-    prefix = f"{mark.sgr}{mark} {sgr() if mark is Mark.NOTICE else ''}"
+    prefix = f"{sgr(mark.role)}{mark} {sgr() if mark is Mark.NOTICE else ''}"
     lines = "\r\n".join(prefix + line for line in text.splitlines())
     write_all(fd, f"{start}{lines}\x1b[0m{end}".encode())
 
