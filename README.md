@@ -13,7 +13,7 @@ just watch their output, an *accompanying terminal agent* keeps the
 terminal as the interface between you and the computer, where you and
 the agent collaborate.
 
-https://github.com/user-attachments/assets/923a9fda-c743-4dfb-a812-ad08a0391574
+https://github.com/user-attachments/assets/58af4046-1b3b-41bb-acce-c089e9d6a9cf
 
 <div align="center">
 
